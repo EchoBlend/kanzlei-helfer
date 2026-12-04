@@ -39,6 +39,8 @@ export interface Einstellungen {
 export interface Status {
   datev: boolean; meldung: string | null; smtpPasswort: boolean; einstellungen: Einstellungen; version: string; daten: string; ausgang: string;
   mica: boolean; auftragswesen: boolean | null; hinweise: string[];
+  /** Klassisches Outlook installiert (nur das nimmt Entwürfe von anderen Programmen an). */
+  outlook: boolean;
 }
 /** `text` = reiner Text (für Prüfungen und als Klartext-Teil der Mail); `html` = formatierte Fassung mit Farben und Bildern. */
 export interface Vorlage { id: string; name: string; betreff: string; text: string; html?: string }
@@ -78,7 +80,8 @@ interface Kh {
   waehleBild(): Promise<string | null>;
   /** Echte, ins Fenster gezogene Dateien; den Pfad bestimmt vorlade.cjs selbst. */
   dateiInfoVon(dateien: File[]): Promise<Datei[]>;
-  mails(a: { modus: "entwurf" | "senden"; vorlage: string; mails: { nummer: number; name: string; an: string[]; betreff: string; text: string; html: string; anhaenge: string[]; von_hand?: string[] }[] }): Promise<{ versand: string; ergebnisse: MailErgebnis[] }>;
+  /** ziel: je Versand .eml oder Outlook-Entwürfe; ohne Angabe gilt die Einstellung. */
+  mails(a: { modus: "entwurf" | "senden"; vorlage: string; ziel?: "eml" | "outlook"; mails: { nummer: number; name: string; an: string[]; betreff: string; text: string; html: string; anhaenge: string[]; von_hand?: string[] }[] }): Promise<{ versand: string; ergebnisse: MailErgebnis[] }>;
   speichereSmtpPasswort(pw: string): Promise<boolean>;
   smtpTest(): Promise<MailErgebnis>;
   exportiere(a: { name: string; inhalt: string }): Promise<string | null>;

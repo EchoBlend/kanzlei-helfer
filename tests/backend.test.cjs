@@ -306,3 +306,15 @@ test("Installierte Schriften: nur sichere Namen, sortiert, ohne Doppelte", () =>
   assert.deepEqual(familienAus("DejaVu Sans,DejaVu Sans Condensed\nLiberation\\-Mono\n"), ["DejaVu Sans", "Liberation-Mono"]);
   assert.deepEqual(familienAus(""), []);
 });
+
+test("Versandweg je Serienmail: .eml oder Outlook-Entwürfe, Demodaten und SMTP fest", () => {
+  const { waehleVersand, outlookVorhanden } = require("../electron/versand.cjs");
+  assert.equal(waehleVersand({ versand: "eml" }, "outlook"), "outlook");
+  assert.equal(waehleVersand({ versand: "outlook" }, "eml"), "eml");
+  assert.equal(waehleVersand({ versand: "outlook" }), "outlook");
+  assert.equal(waehleVersand({ versand: "eml" }), "eml");
+  assert.equal(waehleVersand({ versand: "eml" }, "quatsch"), "eml");
+  assert.equal(waehleVersand({ versand: "outlook", demo: true }, "outlook"), "eml");
+  assert.equal(waehleVersand({ versand: "smtp" }, "outlook"), "smtp");
+  return outlookVorhanden().then((da) => assert.equal(typeof da, "boolean"));
+});

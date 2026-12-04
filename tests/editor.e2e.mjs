@@ -31,6 +31,9 @@ const starte = async () => {
 };
 const breite = (seite, sel) => seite.$eval(sel, (e) => Math.round(e.getBoundingClientRect().width));
 const zieheUm = async (seite, sel, dx) => {
+  // Offene Auswahllisten/Paletten sperren Mausereignisse auf der Seite (body pointer-events: none) – erst zu sein lassen
+  await seite.keyboard.press("Escape");
+  await seite.waitForFunction(() => getComputedStyle(document.body).pointerEvents !== "none" && !document.querySelector("[data-radix-popper-content-wrapper]"), null, { timeout: 5000 }).catch(() => {});
   const b = await seite.locator(sel).boundingBox();
   await seite.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
   await seite.mouse.down();

@@ -268,4 +268,29 @@ async function erstelleMails({ modus, mails }, { versand, ausgang, tmp, smtp, pa
   return mails.map((m) => ({ nummer: m.nummer, ok: false, info: "Kein Ergebnis", ...ergebnisse.get(m.nummer), anhaenge: (m.anhaenge || []).map((p) => path.basename(String(p))) }));
 }
 
-module.exports = { baueEml, bereiteHtml, erstelleMails, smtpTest, MAX_ANHANG };
+/**
+ * Wohin diese Serienmail geht. Die Serienmail kann je Versand .eml oder Outlook-Entwürfe wählen (ziel);
+ * ohne Wahl gilt die Einstellung. Demodaten bleiben immer lokal (.eml), SMTP nur über die Einstellung.
+ */
+function waehleVersand(e, ziel) {
+  if (e.demo) return "eml";
+  if (e.versand === "smtp") return "smtp";
+  return ziel === "eml" || ziel === "outlook" ? ziel : e.versand === "outlook" ? "outlook" : "eml";
+}
+
+/**
+ * Klassisches Outlook installiert? Nur das nimmt Entwürfe von anderen Programmen an (COM);
+ * das neue Outlook nicht. Rein lokal: Windows-Registrierung lesen, einmal je Start.
+ */
+let outlookDa = null;
+function outlookVorhanden() {
+  if (process.platform !== "win32") return Promise.resolve(false);
+  outlookDa ??= new Promise((ok) => {
+    const reg = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "reg.exe");
+    try { execFile(reg, ["query", "HKCR\\Outlook.Application\\CLSID", "/ve"], { timeout: 10000, windowsHide: true }, (f) => ok(!f)).on("error", () => ok(false)); }
+    catch { ok(false); }
+  });
+  return outlookDa;
+}
+
+module.exports = { baueEml, bereiteHtml, erstelleMails, smtpTest, waehleVersand, outlookVorhanden, MAX_ANHANG };

@@ -44,6 +44,11 @@ try {
   await seite.click("[data-knopf=weiterer-dazu]");
   await seite.waitForSelector("[data-empfaenger] li[data-nummer^='-']");
 
+  // Je Versand wählbar: .eml (Standard) oder Entwürfe in Outlook – mit Demodaten bleibt es bei .eml
+  const ol = seite.locator("[data-knopf=erstellen-outlook]");
+  pruefe(await ol.count() === 1 && await ol.isDisabled() && /Demodaten/.test((await ol.getAttribute("aria-description")) ?? ""),
+    "Knopf „Als Entwürfe in Outlook“ neben .eml, mit Demodaten gesperrt");
+  pruefe((await seite.locator("[data-knopf=erstellen]").getAttribute("data-ziel")) === "eml", "Standard-Knopf speichert .eml");
   await seite.click("[data-knopf=erstellen]");
   await seite.waitForSelector("text=als .eml-Datei gespeichert", { timeout: 15000 });
   const emls = fs.readdirSync(path.join(daten, "ausgang")).map((f) => fs.readFileSync(path.join(daten, "ausgang", f), "utf8"));

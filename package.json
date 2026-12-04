@@ -1,7 +1,7 @@
 {
   "name": "kanzlei-helfer",
   "private": true,
-  "version": "1.5.1",
+  "version": "1.6.0",
   "description": "Prüft Mandanten-Stammdaten aus DATEV und schreibt Mandanten per Vorlage an.",
   "author": "Timo Bergmann",
   "type": "module",
