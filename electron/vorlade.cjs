@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld("kh", {
   speichereVorlagen: rufe("vorlagen:speichern"),
   signaturen: rufe("signaturen"),
   speichereSignaturen: rufe("signaturen:speichern"),
+  schriften: rufe("schriften"),
   gruppen: rufe("gruppen"),
   speichereGruppen: rufe("gruppen:speichern"),
   ansicht: rufe("ansicht"),

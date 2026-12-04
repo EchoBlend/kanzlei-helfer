@@ -20,7 +20,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { fehlertext, hexFarben, kh } from "@/lib/kh";
-import { GROESSEN, grundschrift, groesseText, lokaleSchriften, schriftName, stapel } from "@/lib/schrift";
+import { GROESSEN, grundschrift, groesseText, lokaleSchriften, probeStil, schriftName, stapel } from "@/lib/schrift";
 import { cn } from "@/lib/utils";
 
 const MAX_BILD = 5 * 1024 * 1024;
@@ -158,7 +158,7 @@ function Leiste({ editor }: { editor: Editor }) {
   const [marker, setMarker] = useState(() => zuletztFarbe("marker", "#FFFF00"));
   const k = () => editor.chain().focus();
   const grund = grundschrift();
-  const schriften = [...new Set([grund.schrift, ...lokaleSchriften(), ...(z.schrift ? [z.schrift] : [])])];
+  const schriften = lokaleSchriften(grund.schrift, z.schrift);
   const groessen = [...new Set([...GROESSEN, grund.groesse, ...(z.groesse ? [z.groesse] : [])])].sort((a, b) => Number(a) - Number(b));
   const setzeFarbe = (c: string | null) => {
     if (!c) { k().unsetColor().run(); return; }
@@ -183,7 +183,7 @@ function Leiste({ editor }: { editor: Editor }) {
       <Trenner />
       <Select value={z.schrift || grund.schrift} onValueChange={(n) => (n === grund.schrift ? k().unsetFontFamily().run() : k().setFontFamily(stapel(n)).run())}>
         <SelectTrigger size="sm" className="h-7 w-36 text-xs" aria-label="Schriftart" title="Schriftart (nur auf diesem PC installierte)" data-feld="schriftart" onMouseDown={(e) => e.preventDefault()}><SelectValue /></SelectTrigger>
-        <SelectContent>{schriften.map((n) => <SelectItem key={n} value={n} data-schrift={n} style={{ fontFamily: stapel(n) }}>{n}</SelectItem>)}</SelectContent>
+        <SelectContent className="max-h-96">{schriften.map((n) => <SelectItem key={n} value={n} data-schrift={n} style={probeStil(n)}>{n}</SelectItem>)}</SelectContent>
       </Select>
       <Select value={z.groesse || grund.groesse} onValueChange={(g) => (g === grund.groesse ? k().unsetFontSize().run() : k().setFontSize(`${g}pt`).run())}>
         <SelectTrigger size="sm" className="h-7 w-[4.5rem] text-xs" aria-label="Schriftgröße" data-feld="schriftgroesse" onMouseDown={(e) => e.preventDefault()}><SelectValue /></SelectTrigger>

@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Kopf } from "@/App";
 import { FELD, FELD_ERKLAERUNG, FELDER, fehlertext, kh, type Einstellungen as E, type Status } from "@/lib/kh";
-import { GROESSEN, groesseText, lokaleSchriften, stapel } from "@/lib/schrift";
+import { GROESSEN, groesseText, lokaleSchriften, probeStil, stapel } from "@/lib/schrift";
 
 export function Einstellungen({ status, gespeichert, pruefen, zuSignaturen }: { status: Status | null; gespeichert: () => Promise<void>; pruefen: () => Promise<void>; zuSignaturen: () => void }) {
   const [e, setE] = useState<E | null>(status?.einstellungen ?? null);
@@ -129,7 +129,7 @@ export function Einstellungen({ status, gespeichert, pruefen, zuSignaturen }: { 
               <div className="flex items-center gap-2">
                 <Select value={e.schrift} onValueChange={(v) => setE({ ...e, schrift: v })}>
                   <SelectTrigger id="e-schrift" className="w-56" data-feld="schrift"><SelectValue /></SelectTrigger>
-                  <SelectContent>{[...new Set([e.schrift, ...lokaleSchriften()])].map((n) => <SelectItem key={n} value={n} style={{ fontFamily: stapel(n) }}>{n}</SelectItem>)}</SelectContent>
+                  <SelectContent className="max-h-96">{lokaleSchriften(e.schrift).map((n) => <SelectItem key={n} value={n} data-schrift={n} style={probeStil(n)}>{n}</SelectItem>)}</SelectContent>
                 </Select>
                 <Select value={e.groesse} onValueChange={(v) => setE({ ...e, groesse: v })}>
                   <SelectTrigger className="w-24" aria-label="Schriftgröße der Mails" data-feld="groesse"><SelectValue /></SelectTrigger>
@@ -139,7 +139,7 @@ export function Einstellungen({ status, gespeichert, pruefen, zuSignaturen }: { 
               <div className="mailpapier mailtext rounded-md border px-4 py-3" style={{ fontFamily: stapel(e.schrift), fontSize: `${e.groesse}pt` }} data-schriftprobe>
                 <p>Sehr geehrte Frau Muster,</p><p>anbei erhalten Sie die Unterlagen für 2026.</p>
               </div>
-              <p className="text-xs text-muted-foreground">Grundschrift für Vorlagen, Serienmail und Signaturen. Zur Wahl stehen nur Schriften, die auf diesem PC installiert sind; es wird nichts geladen. Die Mail nennt nur den Namen – fehlt die Schrift beim Empfänger, nimmt sein Mailprogramm eine ähnliche.</p>
+              <p className="text-xs text-muted-foreground">Grundschrift für Vorlagen, Serienmail und Signaturen. Zur Wahl stehen alle auf diesem PC installierten Schriften wie in Outlook; die Liste kommt von Windows selbst, es wird nichts geladen. Die Mail nennt nur den Namen – fehlt die Schrift beim Empfänger, nimmt sein Mailprogramm eine ähnliche.</p>
             </div>
             <div className="grid gap-1.5">
               <Label>Signaturen</Label>

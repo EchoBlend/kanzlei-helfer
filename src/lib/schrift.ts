@@ -1,6 +1,6 @@
-// Schriften für Mails: nur Namen von Schriften, die auf dem PC installiert sind.
+// Schriften für Mails: alle auf dem PC installierten, wie in Outlook (lokal von Windows erfragt, electron/schriften.cjs).
 // Es wird nie eine Schrift geladen (keine Webfonts, kein Netz) – der Empfänger-PC nimmt seine eigene
-// oder die nächste Ersatzschrift. Gleiche Liste wie electron/versand.cjs (STAPEL).
+// oder die nächste Ersatzschrift. Ersatzschriften wie electron/versand.cjs (STAPEL).
 
 /** Name → CSS-Schriftstapel mit Ersatzschriften. */
 export const SCHRIFTEN: [string, string][] = [
@@ -46,11 +46,26 @@ export function istInstalliert(name: string) {
   gemessen.set(name, ja);
   return ja;
 }
-/** Angebotene Schriften: die installierten aus der Liste (ohne Treffer, z. B. im Test, alle). */
-export function lokaleSchriften() {
-  const da = SCHRIFTEN.map(([n]) => n).filter(istInstalliert);
-  return da.length ? da : SCHRIFTEN.map(([n]) => n);
+/** Vom PC gemeldete Schriften (Windows-Schriftenverwaltung); leer, bis die Liste da ist. */
+let system: string[] = [];
+let geladen: Promise<void> | null = null;
+/** Liste einmal holen; `fertig` meldet, wann neu gezeichnet werden kann. */
+export function ladeSystemSchriften(holen: () => Promise<string[]>, fertig: () => void) {
+  geladen ??= holen().then((l) => { system = Array.isArray(l) ? l.filter((n) => typeof n === "string") : []; fertig(); }).catch(() => {});
 }
+/**
+ * Angebotene Schriften: alle installierten wie in Outlook, dazu die gängigen aus der Grundliste, die hier
+ * (lokal gemessen) vorhanden sind. Fehlt die Systemliste, nur die gemessene Grundliste.
+ */
+export function lokaleSchriften(...dazu: (string | null | undefined)[]) {
+  const da = SCHRIFTEN.map(([n]) => n).filter(istInstalliert);
+  const basis = system.length || da.length ? [...system, ...da] : SCHRIFTEN.map(([n]) => n);
+  // dazu: Grundschrift und aktuelle Schrift bleiben wählbar, auch wenn sie hier nicht installiert sind
+  return [...new Set([...basis, ...dazu.filter((n): n is string => !!n)])].sort((a, b) => a.localeCompare(b, "de", { sensitivity: "base" }));
+}
+/** Symbolschriften zeigt die Liste in normaler Schrift, sonst wäre der Name unlesbar. */
+const SYMBOL = /wingdings|webdings|^symbol$|mdl2|marlett|holomdl|fluent ?icons|emoji|bookshelf|reference specialty|outlook|extra$/i;
+export const probeStil = (name: string) => (SYMBOL.test(name) ? undefined : { fontFamily: stapel(name) });
 
 /** Grundschrift der Mails (Einstellungen) – für Editor, Vorschau und Größenwahl. */
 let grund = { schrift: STANDARD_SCHRIFT, groesse: STANDARD_GROESSE };

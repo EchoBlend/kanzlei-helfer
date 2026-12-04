@@ -64,6 +64,8 @@ interface Kh {
   speichereVorlagen(v: Vorlage[]): Promise<Vorlage[]>;
   signaturen(): Promise<Signatur[]>;
   speichereSignaturen(s: Signatur[]): Promise<Signatur[]>;
+  /** Installierte Schriften des PCs (wie in Outlook), lokal ermittelt. */
+  schriften(): Promise<string[]>;
   gruppen(): Promise<Gruppe[]>;
   speichereGruppen(g: Gruppe[]): Promise<Gruppe[]>;
   ansicht(): Promise<Ansicht>;

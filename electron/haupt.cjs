@@ -14,6 +14,7 @@ const { pathToFileURL } = require("node:url");
 const { oeffneAblage } = require("./ablage.cjs");
 const { demoQuelle, netzQuelle, ladeMandanten } = require("./datev.cjs");
 const { erstelleMails, smtpTest } = require("./versand.cjs");
+const { installierteSchriften } = require("./schriften.cjs");
 const { MAIL_RE } = require("./pruefung.cjs");
 const { datevAdresse, datevBasis, sichererAbruf } = require("./netz.cjs");
 
@@ -250,6 +251,8 @@ handle("standardAdressen:setzen", (_e, nummer, liste) => {
 handle("vorlagen", () => ablage.vorlagen());
 handle("vorlagen:speichern", (_e, liste) => ablage.speichereVorlagen(liste));
 handle("signaturen", () => ablage.signaturen());
+// Installierte Schriften (lokal von Windows erfragt, nichts wird geladen)
+handle("schriften", () => installierteSchriften());
 handle("signaturen:speichern", (_e, liste) => ablage.speichereSignaturen(liste));
 handle("protokoll", () => ablage.protokoll());
 

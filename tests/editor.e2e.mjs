@@ -70,6 +70,14 @@ try {
   for (let i = 0; i < "Groß".length; i++) await seite.keyboard.press("ArrowLeft");
   await seite.keyboard.up("Shift");
   await seite.click("[data-feld=schriftart]");
+  // Alle installierten Schriften wie in Outlook (Windows: z. B. Consolas, Courier New), nicht nur die Grundliste
+  const GRUND = ["Aptos", "Calibri", "Arial", "Segoe UI", "Verdana", "Tahoma", "Cambria", "Georgia", "Times New Roman"];
+  const mehr = await seite.waitForFunction((grund) => {
+    const n = [...document.querySelectorAll("[role=option][data-schrift]")].map((o) => o.dataset.schrift);
+    return n.some((x) => !grund.includes(x)) ? n : null;
+  }, GRUND, { timeout: 30000 }).then((h) => h.jsonValue()).catch(() => []);
+  const erwartet = process.platform === "win32" ? ["Consolas", "Courier New"] : [];
+  pruefe(mehr.length > GRUND.length && erwartet.every((x) => mehr.includes(x)), `Schriftliste mit allen installierten Schriften (${mehr.length}: ${mehr.slice(0, 8).join(", ")} …)`);
   await seite.click('[role=option][data-schrift="Arial"]');
   await seite.click("[data-feld=schriftgroesse]");
   await seite.click('[role=option][data-groesse="14"]');

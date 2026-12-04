@@ -16,7 +16,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Teiler, useGroesse } from "@/components/Teiler";
 import { ampel, type Anpassung, fehlertext, htmlVon, kannMail, kh, mitRegeln, mitStandard, type Fassung, type StandardAdressen, type Ansicht as AnsichtT, type Datei, type Gruppe, type Mandant, type Protokollzeile, type Signatur, type Status, type Vorlage, type Ziel, type Einstellungen as EinstellungenT } from "@/lib/kh";
-import { setzeGrundschrift } from "@/lib/schrift";
+import { ladeSystemSchriften, setzeGrundschrift } from "@/lib/schrift";
 import { Mandanten, type Quelle } from "@/ansichten/Mandanten";
 import { Serienmail } from "@/ansichten/Serienmail";
 import { Vorlagen } from "@/ansichten/Vorlagen";
@@ -55,6 +55,7 @@ export default function App() {
   const [auswahl, setAuswahl] = useState<Set<number>>(new Set());
   const [vorlagen, setVorlagen] = useState<Vorlage[]>([]);
   const [signaturen, setSignaturen] = useState<Signatur[]>([]);
+  const [, setSchriftStand] = useState(0);
   const [gruppen, setGruppen] = useState<Gruppe[]>([]);
   const [tabelle, setTabelle] = useState<AnsichtT>({});
   const [protokoll, setProtokoll] = useState<Protokollzeile[]>([]);
@@ -99,6 +100,11 @@ export default function App() {
     });
     return ab;
   }, [ladeStatus, ladeProtokoll, scanne]);
+
+  // Installierte Schriften erst holen, wenn ein Editor oder die Schrift-Einstellung gebraucht wird (lokal, einmal je Start)
+  useEffect(() => {
+    if (["serienmail", "vorlagen", "signaturen", "einstellungen"].includes(ansicht)) ladeSystemSchriften(() => kh().schriften(), () => setSchriftStand((n) => n + 1));
+  }, [ansicht]);
 
   // Abgeschaltete Prüfregeln wirken überall: Ampel, Filter, {{FehlendeAngaben}}; festgelegte Standard-Adressen ebenso
   const mandanten = useMemo(() => roh.map((m) => mitStandard(mitRegeln(m, status?.einstellungen.regeln), standard)), [roh, status?.einstellungen.regeln, standard]);

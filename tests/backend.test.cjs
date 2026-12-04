@@ -298,3 +298,11 @@ test("Grundschrift der Mail aus den Einstellungen, nur als Name", async () => {
   const teil = /Content-Type: text\/html; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n([A-Za-z0-9+/=\r\n]+?)\r\n--/.exec(eml)[1];
   assert.match(Buffer.from(teil.replace(/\r\n/g, ""), "base64").toString("utf8"), /font-family:Georgia,'Times New Roman',serif;font-size:10.5pt/);
 });
+
+test("Installierte Schriften: nur sichere Namen, sortiert, ohne Doppelte", () => {
+  const { familienAus } = require("../electron/schriften.cjs");
+  const ps = "PS C:\\Users\\x> \r\nSegoe UI\r\nArial\r\n@MS Gothic\r\nCourier New\r\nArial\r\nBad\"Name\r\nFoo;color:red\r\nÄtna Sans\r\n\r\n";
+  assert.deepEqual(familienAus(ps), ["Arial", "Ätna Sans", "Courier New", "Segoe UI"]);
+  assert.deepEqual(familienAus("DejaVu Sans,DejaVu Sans Condensed\nLiberation\\-Mono\n"), ["DejaVu Sans", "Liberation-Mono"]);
+  assert.deepEqual(familienAus(""), []);
+});
