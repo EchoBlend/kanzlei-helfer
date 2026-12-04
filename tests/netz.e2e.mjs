@@ -60,9 +60,32 @@ try {
   await seite.waitForSelector("[data-empfaenger]");
   await seite.click("#vorlage");
   await seite.click("[role=option]:has-text('Unterlagen Einkommensteuer')");
+  // Neu in 1.5 unter dem Netz-Wächter: Schriftart (nur lokal gemessen), Markierung, Signaturwahl
+  await seite.locator("#text").click();
+  await seite.keyboard.press("Control+A");
+  await seite.click("[data-feld=schriftart]");
+  await seite.locator("[role=option][data-schrift]").last().click();
+  await seite.click("[data-knopf=markieren]");
+  await seite.click('[data-palette=markieren] [data-farbe="#FFFF00"]');
+  await seite.click("[data-feld=signatur]");
+  await seite.click('[role=option][data-signatur="kanzlei"]');
   await seite.click("[data-knopf=erstellen]");
   await seite.waitForSelector("text=als .eml-Datei gespeichert", { timeout: 15000 });
   pruefe(fs.readdirSync(path.join(daten, "ausgang")).length === 1, ".eml-Entwurf angelegt");
+
+  // Signaturen anlegen und Schrift der Mails ansehen (Schriftproben, Auswahl): ebenfalls ohne Netz
+  await seite.click("[data-ansicht=signaturen]");
+  await seite.click("[data-knopf=neue-signatur]");
+  await seite.fill("#s-name", "Netztest");
+  await seite.locator("#s-text").click();
+  await seite.keyboard.type("Signatur ohne Netz");
+  await seite.click("[data-knopf=signatur-speichern]");
+  await seite.waitForSelector("text=Signatur gespeichert");
+  await seite.click("[data-ansicht=einstellungen]");
+  await seite.click("[data-feld=schrift]");
+  await seite.waitForSelector("[role=option]");
+  await seite.keyboard.press("Escape");
+  pruefe(await seite.locator("[data-schriftprobe]").count() === 1, "Signaturen und Schrift der Mails geöffnet");
 
   // Abflussversuche aus der Oberfläche müssen scheitern
   const v = await seite.evaluate(async () => {

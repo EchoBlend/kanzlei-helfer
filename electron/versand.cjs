@@ -34,17 +34,29 @@ const rfc5987 = (s) => encodeURIComponent(s).replace(/['()*!]/g, (c) => "%" + c.
 const grenze = () => "KH_" + Math.random().toString(16).slice(2) + Date.now().toString(16);
 const MAX_BILDER = 15 * 1024 * 1024;
 
+/** Ersatzschriften wie in src/lib/schrift.ts: fehlt die Schrift beim Empfänger, nimmt sein PC die nächste. */
+const STAPEL = {
+  aptos: "Aptos,Calibri,'Segoe UI',Arial,sans-serif", calibri: "Calibri,Arial,sans-serif", arial: "Arial,Helvetica,sans-serif",
+  "segoe ui": "'Segoe UI',Arial,sans-serif", verdana: "Verdana,Arial,sans-serif", tahoma: "Tahoma,Arial,sans-serif",
+  cambria: "Cambria,Georgia,serif", georgia: "Georgia,'Times New Roman',serif", "times new roman": "'Times New Roman',Times,serif",
+};
+/** Grundschrift der Mail (Einstellungen): nur ein Name, die Schrift selbst kommt vom PC des Empfängers. */
+function grundStil(grund) {
+  const name = String(grund?.schrift || "Aptos").replace(/[^\p{L}\p{N} \-]/gu, "").trim() || "Aptos";
+  const pt = Number(grund?.groesse);
+  return `font-family:${STAPEL[name.toLowerCase()] ?? `'${name}',Arial,sans-serif`};font-size:${pt >= 6 && pt <= 72 ? pt : 11}pt`;
+}
 /** Gleiche Grundschrift und Absätze wie im Editor (src/index.css .mailtext) – so sieht die Mail aus wie geschrieben. */
-const htmlDokument = (body) => '<!DOCTYPE html><html><head><meta charset="utf-8">' +
+const htmlDokument = (body, grund) => '<!DOCTYPE html><html><head><meta charset="utf-8">' +
   "<style>p{margin:0}ul,ol{margin-top:0;margin-bottom:0}a{color:#0563C1}</style></head>" +
-  `<body style="font-family:Aptos,Calibri,'Segoe UI',Arial,sans-serif;font-size:11pt;line-height:1.35;color:#000">${body}</body></html>`;
+  `<body style="${grundStil(grund)};line-height:1.35;color:#000">${body}</body></html>`;
 
 /**
  * Formatierten Text für die Mail aufbereiten: eingefügte Bilder (data:) werden eingebettete Bilder (cid),
  * Bilder mit fremder Quelle (http, Datei …) fallen weg – die Mail lädt beim Empfänger nichts nach. Ohne Skripte.
  * @returns { html, bilder: [{ cid, typ, name, daten }] }
  */
-function bereiteHtml(roh) {
+function bereiteHtml(roh, grund) {
   const bilder = [];
   let summe = 0;
   let h = String(roh ?? "").replace(/<script[\s\S]*?<\/script\s*>/gi, "").replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "");
@@ -71,7 +83,7 @@ function bereiteHtml(roh) {
       return `<p style="margin:0${stil ? ";" + stil[1] : ""}"${a.replace(/\sstyle="[^"]*"/i, "")}>`;
     })
     .replace(/(<p\b[^>]*>)<\/p>/gi, "$1<br></p>");
-  return { html: htmlDokument(h), bilder };
+  return { html: htmlDokument(h, grund), bilder };
 }
 
 /** Empfänger stehen immer in BCC (Datenschutz: Empfänger sehen einander nie).
@@ -219,7 +231,7 @@ async function smtpTest(smtp, passwort) {
  * Erstellt alle Mails eines Auftrags. Ungültige Adressen oder fehlende Anhänge
  * scheitern einzeln, der Rest geht trotzdem.
  */
-async function erstelleMails({ modus, mails }, { versand, ausgang, tmp, smtp, passwort }) {
+async function erstelleMails({ modus, mails }, { versand, ausgang, tmp, smtp, passwort, grund }) {
   if (versand === "smtp") {
     if (modus !== "senden") throw new Error("SMTP sendet immer direkt");
     if (!smtp || !smtp.host || !smtp.absender || !passwort) throw new Error("SMTP ist nicht eingerichtet (Einstellungen → Versand)");
@@ -234,7 +246,7 @@ async function erstelleMails({ modus, mails }, { versand, ausgang, tmp, smtp, pa
       for (const a of an) if (!MAIL_RE.test(a)) throw new Error(`Ungültige Adresse: ${a}`);
       if (m.html !== undefined && typeof m.html !== "string") throw new Error("Formatierter Text ungültig");
       // Formatierte Fassung vorab aufbereiten: zu große Bilder scheitern einzeln, bevor etwas entsteht
-      bereit.push({ ...m, an, anhaenge: pruefeAnhaenge(m.anhaenge), formatiert: m.html ? bereiteHtml(m.html) : null });
+      bereit.push({ ...m, an, anhaenge: pruefeAnhaenge(m.anhaenge), formatiert: m.html ? bereiteHtml(m.html, grund) : null });
     } catch (f) { ergebnisse.set(m.nummer, { nummer: m.nummer, ok: false, info: f.message }); }
   }
   if (versand === "eml") {

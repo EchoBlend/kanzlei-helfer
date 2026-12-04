@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FileTextIcon, FolderIcon, HistoryIcon, MailIcon, MoreHorizontalIcon, PlusIcon, SettingsIcon, TagIcon, UsersIcon } from "lucide-react";
+import { FileTextIcon, FolderIcon, HistoryIcon, MailIcon, MoreHorizontalIcon, PlusIcon, SettingsIcon, SignatureIcon, TagIcon, UsersIcon } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -15,19 +15,23 @@ import {
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Teiler, useGroesse } from "@/components/Teiler";
-import { ampel, type Anpassung, fehlertext, htmlVon, kannMail, kh, mitRegeln, mitStandard, type Fassung, type StandardAdressen, type Ansicht as AnsichtT, type Datei, type Gruppe, type Mandant, type Protokollzeile, type Status, type Vorlage, type Ziel } from "@/lib/kh";
+import { ampel, type Anpassung, fehlertext, htmlVon, kannMail, kh, mitRegeln, mitStandard, type Fassung, type StandardAdressen, type Ansicht as AnsichtT, type Datei, type Gruppe, type Mandant, type Protokollzeile, type Signatur, type Status, type Vorlage, type Ziel, type Einstellungen as EinstellungenT } from "@/lib/kh";
+import { setzeGrundschrift } from "@/lib/schrift";
 import { Mandanten, type Quelle } from "@/ansichten/Mandanten";
 import { Serienmail } from "@/ansichten/Serienmail";
 import { Vorlagen } from "@/ansichten/Vorlagen";
+import { Signaturen } from "@/ansichten/Signaturen";
 import { Protokoll } from "@/ansichten/Protokoll";
 import { Einstellungen } from "@/ansichten/Einstellungen";
 import { cn } from "@/lib/utils";
 
-export type Ansicht = "mandanten" | "serienmail" | "vorlagen" | "protokoll" | "einstellungen";
+export type Ansicht = "mandanten" | "serienmail" | "vorlagen" | "signaturen" | "protokoll" | "einstellungen";
 
 /** Entwurf der Serienmail bleibt erhalten, wenn man zwischendurch die Ansicht wechselt. */
 export interface Entwurf {
   vorlageId: string | null; betreff: string; text: string; html: string; alle: Datei[]; pro: Datei[];
+  /** Gewählte Signatur nur für diesen Versand; null = Standard aus den Einstellungen. */
+  signaturId: string | null;
   /** Regel für alle Empfänger; `wahl` überschreibt sie pro Mandant (Nummer → Adressen). */
   ziel: Ziel; wahl: Record<number, string[]>;
   /** Pro Mandant beim Durchgehen angepasste Fassung (fertiger Text, Platzhalter schon ersetzt). */
@@ -50,12 +54,13 @@ export default function App() {
   const [ladefehler, setLadefehler] = useState<string | null>(null);
   const [auswahl, setAuswahl] = useState<Set<number>>(new Set());
   const [vorlagen, setVorlagen] = useState<Vorlage[]>([]);
+  const [signaturen, setSignaturen] = useState<Signatur[]>([]);
   const [gruppen, setGruppen] = useState<Gruppe[]>([]);
   const [tabelle, setTabelle] = useState<AnsichtT>({});
   const [protokoll, setProtokoll] = useState<Protokollzeile[]>([]);
   const [standard, setStandard] = useState<StandardAdressen>({});
   const seitenleiste = useGroesse("seitenleiste", 256, 200, () => 440);
-  const [entwurf, setEntwurf] = useState<Entwurf>({ vorlageId: null, betreff: "", text: "", html: "", alle: [], pro: [], ziel: "standard", wahl: {}, anpassung: {}, adressen: {}, weitere: [] });
+  const [entwurf, setEntwurf] = useState<Entwurf>({ vorlageId: null, betreff: "", text: "", html: "", signaturId: null, alle: [], pro: [], ziel: "standard", wahl: {}, anpassung: {}, adressen: {}, weitere: [] });
   const [gruppenDialog, setGruppenDialog] = useState<{ id?: string; name: string; mitglieder: number[] } | null>(null);
   const [loeschen, setLoeschen] = useState<Gruppe | null>(null);
   const speicherTakt = useRef<number>(0);
@@ -63,6 +68,7 @@ export default function App() {
   const ladeStatus = useCallback(async () => {
     const s = await kh().status();
     setStatus(s);
+    setzeGrundschrift(s.einstellungen.schrift, s.einstellungen.groesse);
     document.documentElement.toggleAttribute("data-mica", s.mica);
   }, []);
   const ladeProtokoll = useCallback(async () => setProtokoll(await kh().protokoll()), []);
@@ -86,6 +92,7 @@ export default function App() {
     kh().gruppen().then(setGruppen);
     kh().standardAdressen().then(setStandard);
     kh().ansicht().then(setTabelle);
+    kh().signaturen().then(setSignaturen);
     kh().vorlagen().then((v) => {
       setVorlagen(v);
       if (v[0]) setEntwurf((e) => (e.vorlageId ? e : { ...e, vorlageId: v[0].id, betreff: v[0].betreff, text: v[0].text, html: htmlVon(v[0]) }));
@@ -115,6 +122,15 @@ export default function App() {
   const speichereVorlagen = async (liste: Vorlage[]) => {
     try { setVorlagen(await kh().speichereVorlagen(liste)); return true; }
     catch (f) { toast.error("Vorlagen nicht gespeichert", { description: fehlertext(f) }); return false; }
+  };
+  const speichereSignaturen = async (liste: Signatur[]) => {
+    try { setSignaturen(await kh().speichereSignaturen(liste)); return true; }
+    catch (f) { toast.error("Signaturen nicht gespeichert", { description: fehlertext(f) }); return false; }
+  };
+  /** Einzelne Einstellung (Kanzlei-Signatur, Standard-Signatur) – ohne neuen DATEV-Scan. */
+  const speichereEinstellung = async (teil: Partial<EinstellungenT>) => {
+    try { await kh().speichereEinstellungen(teil); await ladeStatus(); return true; }
+    catch (f) { toast.error("Nicht gespeichert", { description: fehlertext(f) }); return false; }
   };
 
   const zuGruppe = (id: string | null, nummern: number[]) => {
@@ -154,6 +170,7 @@ export default function App() {
   const nav: { id: Ansicht; titel: string; icon: typeof UsersIcon; badge?: number }[] = [
     { id: "serienmail", titel: "Serienmail", icon: MailIcon, badge: auswahl.size || undefined },
     { id: "vorlagen", titel: "Vorlagen", icon: FileTextIcon },
+    { id: "signaturen", titel: "Signaturen", icon: SignatureIcon },
     { id: "protokoll", titel: "Protokoll", icon: HistoryIcon },
   ];
 
@@ -262,13 +279,14 @@ export default function App() {
               zuGruppe={zuGruppe} ausGruppe={ausGruppe} setzeStandard={setzeStandard} />
           )}
           {ansicht === "serienmail" && (
-            <Serienmail mandanten={mandanten} auswahl={auswahl} setAuswahl={setAuswahl} vorlagen={vorlagen} status={status} gruppen={gruppen} setzeStandard={setzeStandard}
+            <Serienmail mandanten={mandanten} auswahl={auswahl} setAuswahl={setAuswahl} vorlagen={vorlagen} signaturen={signaturen} status={status} gruppen={gruppen} setzeStandard={setzeStandard}
               entwurf={entwurf} setEntwurf={setEntwurf} zuMandanten={() => zeige({ art: "alle" })} nachVersand={ladeProtokoll} />
           )}
           {ansicht === "vorlagen" && <Vorlagen vorlagen={vorlagen} speichern={speichereVorlagen} />}
+          {ansicht === "signaturen" && <Signaturen signaturen={signaturen} speichern={speichereSignaturen} status={status} speichereEinstellung={speichereEinstellung} />}
           {ansicht === "protokoll" && <Protokoll zeilen={protokoll} neuLaden={ladeProtokoll} status={status} />}
           {ansicht === "einstellungen" && (
-            <Einstellungen status={status} gespeichert={async () => { await ladeStatus(); await scanne(false); }} pruefen={ladeStatus} />
+            <Einstellungen status={status} gespeichert={async () => { await ladeStatus(); await scanne(false); }} pruefen={ladeStatus} zuSignaturen={() => setAnsicht("signaturen")} />
           )}
         </SidebarInset>
       </SidebarProvider>

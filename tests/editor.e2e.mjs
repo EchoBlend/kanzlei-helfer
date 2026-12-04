@@ -1,5 +1,7 @@
 // Formatierte Mails und verstellbare Bereiche: echte App mit Demodaten.
 // Farbe + Bild in der Serienmail → .eml mit HTML (Farbe) und eingebettetem Bild (cid); Vorlage mit Farbe bleibt gespeichert;
+// Schriftart, Größe, Markierung und Grundschrift landen in der Mail (Farben als Hex, nie rgb);
+// eigene Signatur mit Kanzlei-Signatur darunter, Standard, „Keine Signatur“;
 // Spaltenbreite und Breite der Empfängerspalte lassen sich ziehen und bleiben nach Neustart.
 // Start: npm run pruefe:editor   (läuft auch im Release-Workflow)
 import { _electron as electron } from "playwright-core";
@@ -13,7 +15,7 @@ let fehler = 0;
 const pruefe = (ok, text) => { console.log(`${ok ? "OK  " : "FAIL"} ${text}`); if (!ok) fehler++; };
 
 const daten = fs.mkdtempSync(path.join(os.tmpdir(), "kh-editor-"));
-fs.writeFileSync(path.join(daten, "einstellungen.json"), JSON.stringify({ demo: true, versand: "eml", design: "hell" }));
+fs.writeFileSync(path.join(daten, "einstellungen.json"), JSON.stringify({ demo: true, versand: "eml", design: "hell", schrift: "Verdana", groesse: "12" }));
 const bild = path.join(daten, "logo.png");
 fs.writeFileSync(bild, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mNk+M/AwMDAxMDAwMDAAAAOAgEB0MBiOgAAAABJRU5ErkJggg==", "base64"));
 const args = [WURZEL];
@@ -61,6 +63,20 @@ try {
   await seite.click("[data-knopf=schriftfarbe]");
   await seite.click('[data-farbe="#FF0000"]');
   await seite.keyboard.press("End");
+  // Schriftart, Größe und Markierung für ein zweites Wort
+  await seite.keyboard.press("Enter");
+  await seite.keyboard.type("Groß");
+  await seite.keyboard.down("Shift");
+  for (let i = 0; i < "Groß".length; i++) await seite.keyboard.press("ArrowLeft");
+  await seite.keyboard.up("Shift");
+  await seite.click("[data-feld=schriftart]");
+  await seite.click('[role=option][data-schrift="Arial"]');
+  await seite.click("[data-feld=schriftgroesse]");
+  await seite.click('[role=option][data-groesse="14"]');
+  await seite.click("[data-knopf=markieren]");
+  await seite.click('[data-palette=markieren] [data-farbe="#FFFF00"]');
+  await seite.keyboard.press("End");
+  pruefe(await seite.locator('#text span[style*="font-family"]', { hasText: "Groß" }).count() === 1, "Schriftart Arial im Editor");
   await seite.click("[data-knopf=bild]");
   await seite.waitForSelector('#text img[src^="data:image/png"]');
   pruefe(await seite.locator('#text span[style*="color"]', { hasText: "Wichtig" }).count() === 1, "Text im Editor rot gefärbt");
@@ -84,6 +100,11 @@ try {
   pruefe(/<span style="color: #FF0000;?">Wichtig<\/span>/i.test(html), `HTML enthält die rote Schrift als Hex (${(/<span[^>]*>Wichtig/.exec(html) || [""])[0]})`);
   pruefe(!!cid && html.includes(`cid:${cid}`) && !html.includes("data:image"), "Bild eingebettet (cid), nicht als data:");
   pruefe(text.includes("Wichtig") && !/</.test(text), "Klartext ohne HTML");
+  const gross = (/<span[^>]*>(?:<[^>]+>)*Groß/.exec(html) || [""])[0];
+  pruefe(/font-family: Arial/.test(gross) && /font-size: 14pt/.test(gross) && /background-color: #FFFF00/i.test(gross), `Schriftart, Größe und Markierung in der Mail (${gross})`);
+  pruefe(/<body style="font-family:Verdana,Arial,sans-serif;font-size:12pt/.test(html), "Grundschrift aus den Einstellungen (Verdana 12 pt)");
+  pruefe(!/rgba?\(/i.test(html), "Farben in der Mail nur als Hex, kein rgb()");
+  pruefe(html.includes("Ihr Team der Steuerkanzlei"), "Kanzlei-Signatur in der Mail");
   await app.close();
 
   // 5. Neustart: Breiten bleiben; Vorlage mit Farbe speichern und wieder öffnen
@@ -101,11 +122,50 @@ try {
   await seite.waitForSelector("text=Vorlage gespeichert");
   const vorlagen = JSON.parse(fs.readFileSync(path.join(daten, "vorlagen.json"), "utf8"));
   const v = vorlagen.find((x) => x.name === "Farbtest");
-  pruefe(!!v && /color: (#00B050|rgb\(0, 176, 80\))/i.test(v.html ?? "") && v.text.trim() === "Grün", `Vorlage speichert Farbe und Klartext (${v?.html})`);
+  pruefe(!!v && /color: #00B050/i.test(v.html ?? "") && !/rgb/i.test(v.html ?? "") && v.text.trim() === "Grün", `Vorlage speichert Farbe als Hex und Klartext (${v?.html})`);
   await seite.click('[data-vorlage="Unterlagen Einkommensteuer anfordern"]');
   await seite.click('[data-vorlage="Farbtest"]');
   await seite.waitForFunction(() => document.querySelector("#v-text")?.textContent?.includes("Grün"), null, { timeout: 5000 }).catch(() => {});
   pruefe(await seite.locator('#v-text span[style*="color"]', { hasText: "Grün" }).count() === 1, `Vorlage öffnet mit Farbe (${await seite.locator("#v-text").innerHTML()})`);
+
+  // 6. Eigene Signatur: anlegen (wird Standard), in der Serienmail mit Kanzlei-Signatur darunter, umschaltbar
+  await seite.click("[data-ansicht=signaturen]");
+  await seite.click("[data-knopf=neue-signatur]");
+  await seite.fill("#s-name", "Test: Lohn");
+  await seite.locator("#s-text").click();
+  await seite.keyboard.type("Timo Bergmann – Lohnbuchhaltung");
+  await seite.keyboard.press("Control+A");
+  await seite.click("[data-knopf=schriftfarbe]");
+  await seite.click('[data-palette=schriftfarbe] [data-farbe="#0070C0"]');
+  await seite.waitForSelector("[data-signatur-vorschau] >> text=Ihr Team der Steuerkanzlei");
+  await seite.click("[data-knopf=signatur-speichern]");
+  await seite.waitForSelector("text=Signatur gespeichert");
+  await seite.waitForTimeout(300);
+  const sig = JSON.parse(fs.readFileSync(path.join(daten, "signaturen.json"), "utf8"));
+  const ein = JSON.parse(fs.readFileSync(path.join(daten, "einstellungen.json"), "utf8"));
+  pruefe(sig.length === 1 && sig[0].mitKanzlei && /color: #0070C0/i.test(sig[0].html) && ein.signaturStandard === sig[0].id, `Eigene Signatur gespeichert, Hex-Farbe, wird Standard (${sig[0]?.html})`);
+  await seite.click("[data-ansicht=mandanten]");
+  await seite.click('tr[data-nummer="10006"] button[role=checkbox]');
+  await seite.click("[data-knopf=anschreiben]");
+  await seite.waitForSelector("[data-vorschau-text]");
+  const vorschau = () => seite.locator("[data-vorschau-text]").innerText();
+  pruefe((await vorschau()).includes("Timo Bergmann – Lohnbuchhaltung") && (await vorschau()).includes("Ihr Team der Steuerkanzlei"), "Vorschau: eigene Signatur, Kanzlei darunter");
+  await seite.click("[data-feld=signatur]");
+  await seite.click('[role=option][data-signatur="keine"]');
+  await seite.waitForFunction(() => !document.querySelector("[data-vorschau-text]")?.textContent?.includes("Steuerkanzlei"), null, { timeout: 5000 }).catch(() => {});
+  pruefe(!(await vorschau()).includes("Steuerkanzlei") && !(await vorschau()).includes("Timo Bergmann"), "„Keine Signatur“ wirkt");
+  await seite.click("[data-feld=signatur]");
+  await seite.click('[role=option][data-signatur="Test: Lohn"]');
+  const vorher6 = new Set(fs.readdirSync(path.join(daten, "ausgang")));
+  await seite.click("[data-knopf=erstellen]");
+  await seite.waitForSelector("text=als .eml-Datei gespeichert", { timeout: 15000 });
+  const neu6 = fs.readdirSync(path.join(daten, "ausgang")).find((f) => !vorher6.has(f));
+  const eml6 = fs.readFileSync(path.join(daten, "ausgang", neu6), "utf8");
+  const teil6 = (typ) => Buffer.from((new RegExp(`Content-Type: ${typ}; charset=utf-8\\r\\nContent-Transfer-Encoding: base64\\r\\n\\r\\n([A-Za-z0-9+/=\\r\\n]+?)\\r\\n--`).exec(eml6)?.[1] ?? "").replace(/\r\n/g, ""), "base64").toString("utf8");
+  const html6 = teil6("text/html"), text6 = teil6("text/plain");
+  pruefe(/color: #0070C0/i.test(html6) && html6.includes("Timo Bergmann") && html6.indexOf("Timo Bergmann") < html6.indexOf("Ihr Team der Steuerkanzlei") && !/rgba?\(/i.test(html6),
+    "Mail: eigene Signatur (blau, Hex), Kanzlei-Signatur darunter");
+  pruefe(text6.includes("Timo Bergmann – Lohnbuchhaltung") && text6.includes("Ihr Team der Steuerkanzlei") && !/</.test(text6), "Klartext mit beiden Signaturen");
 } finally {
   await app.close();
 }

@@ -261,3 +261,40 @@ test("SMTP: ohne Einrichtung und im falschen Modus wird abgelehnt, ohne SMTP nie
   await assert.rejects(erstelleMails({ modus: "senden", mails: [] }, { versand: "smtp", smtp: { host: "", absender: "" }, passwort: "" }), /nicht eingerichtet/);
   await assert.rejects(erstelleMails({ modus: "senden", mails: [] }, { versand: "eml" }), /Nur Entwürfe/);
 });
+
+test("Signaturen, Grundschrift und Hex-Farben in der Ablage", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kh-"));
+  const ab = oeffneAblage(dir);
+  assert.deepEqual(ab.signaturen(), []);
+  const s = ab.speichereSignaturen([
+    { id: "s1", name: "  Timo  ", html: '<p><span style="color: rgb(0, 112, 192)">Timo</span></p>' },
+    { id: "s2", name: "", html: "<p>x</p>", mitKanzlei: false }, "kaputt"]);
+  assert.deepEqual(s.map((x) => [x.name, x.mitKanzlei]), [["Timo", true], ["Signatur", false]]);
+  assert.equal(s[0].html, '<p><span style="color: #0070C0">Timo</span></p>');
+  assert.equal(ab.signaturen().length, 2);
+  assert.throws(() => ab.speichereSignaturen({}));
+  // Bisherige Text-Signatur bleibt gültig, neue formatierte wird mit Hex-Farben gespeichert
+  assert.equal(ab.einstellungen().signatur, "Ihr Team der Steuerkanzlei");
+  const e = ab.speichereEinstellungen({ schrift: 'Arial"; color:red</style>', groesse: "10,5", signaturStandard: "s1", signatur: '<p style="color: rgba(192, 0, 0, 1)">K</p>' });
+  assert.deepEqual([e.schrift, e.groesse, e.signaturStandard, e.signatur], ["Arial colorredstyle", "10.5", "s1", '<p style="color: #C00000">K</p>']);
+  assert.deepEqual([ab.speichereEinstellungen({ groesse: "200", schrift: "" }).groesse, ab.einstellungen().schrift], ["11", "Aptos"]);
+  const v = ab.speichereVorlagen([{ id: "v", name: "V", betreff: "B", text: "T", html: '<mark style="background-color: rgb(255, 255, 0)">T</mark>' }]);
+  assert.equal(v[0].html, '<mark style="background-color: #FFFF00">T</mark>');
+});
+
+test("Grundschrift der Mail aus den Einstellungen, nur als Name", async () => {
+  const { bereiteHtml } = require("../electron/versand.cjs");
+  assert.match(bereiteHtml("<p>x</p>", { schrift: "Segoe UI", groesse: "12" }).html, /<body style="font-family:'Segoe UI',Arial,sans-serif;font-size:12pt;/);
+  assert.match(bereiteHtml("<p>x</p>").html, /<body style="font-family:Aptos,Calibri,'Segoe UI',Arial,sans-serif;font-size:11pt;/);
+  // Unbekannte Schrift: Name plus Ersatz; nichts, was CSS/HTML aufbricht; nie eine Webfont-Adresse
+  const h = bereiteHtml("<p>x</p>", { schrift: "Foo\"><script>x</script>", groesse: "99" }).html;
+  assert.match(h, /<body style="font-family:'Fooscriptxscript',Arial,sans-serif;font-size:11pt;/);
+  assert.doesNotMatch(h, /@font-face|url\(|https?:/);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kh-"));
+  const erg = await erstelleMails({ modus: "entwurf", mails: [{ nummer: 1, name: "A", an: ["a@example.com"], betreff: "B", text: "T", html: "<p>T</p>", anhaenge: [] }] },
+    { versand: "eml", ausgang: dir, tmp: dir, grund: { schrift: "Georgia", groesse: "10.5" } });
+  assert.equal(erg[0].ok, true);
+  const eml = fs.readFileSync(path.join(dir, fs.readdirSync(dir).find((f) => f.endsWith(".eml"))), "utf8");
+  const teil = /Content-Type: text\/html; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n([A-Za-z0-9+/=\r\n]+?)\r\n--/.exec(eml)[1];
+  assert.match(Buffer.from(teil.replace(/\r\n/g, ""), "base64").toString("utf8"), /font-family:Georgia,'Times New Roman',serif;font-size:10.5pt/);
+});

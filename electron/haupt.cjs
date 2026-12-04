@@ -249,6 +249,8 @@ handle("standardAdressen:setzen", (_e, nummer, liste) => {
 
 handle("vorlagen", () => ablage.vorlagen());
 handle("vorlagen:speichern", (_e, liste) => ablage.speichereVorlagen(liste));
+handle("signaturen", () => ablage.signaturen());
+handle("signaturen:speichern", (_e, liste) => ablage.speichereSignaturen(liste));
 handle("protokoll", () => ablage.protokoll());
 
 // Anhänge: nur Dateien, die der Benutzer in dieser Sitzung selbst gewählt oder ins Fenster gezogen hat.
@@ -313,7 +315,7 @@ handle("mails", async (_e, auftrag) => {
   const { gut, schlecht } = pruefeAuftrag(auftrag);
   const versand = einstellungen.demo && einstellungen.versand !== "eml" ? "eml" : einstellungen.versand;
   const erg = [...(gut.length ? await erstelleMails({ modus: auftrag.modus, mails: gut }, { versand, ausgang: ablage.ausgang, tmp: ablage.tmp,
-    smtp: smtpDaten(), passwort: versand === "smtp" ? ablage.smtpPasswort(safeStorage) : "" }) : []), ...schlecht];
+    smtp: smtpDaten(), passwort: versand === "smtp" ? ablage.smtpPasswort(safeStorage) : "", grund: { schrift: einstellungen.schrift, groesse: einstellungen.groesse } }) : []), ...schlecht];
   const zeit = new Date().toLocaleString("de-DE");
   const modus = versand === "eml" ? "eml" : versand === "smtp" ? "smtp" : "entwurf";
   ablage.protokolliere(erg.map((e) => {
