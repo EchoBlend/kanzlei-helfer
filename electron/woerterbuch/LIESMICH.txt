@@ -1,4 +1,0 @@
-de-DE-3-0.bdic – deutsches Wörterbuch für die Rechtschreibprüfung (Hunspell, Chromium-Format).
-Liegt der App bei, damit Electron es nicht beim ersten Start von Google (gvt1.com) lädt.
-Herkunft: Chromium hunspell_dictionaries (de_DE von Björn Jacke, igerman98), Lizenz GPLv2/GPLv3/OASIS 0.1.
-Die App kopiert die Datei beim Start nach %APPDATA%\Kanzlei-Helfer\Dictionaries, falls sie dort fehlt.

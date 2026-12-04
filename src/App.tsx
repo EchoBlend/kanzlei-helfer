@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FileTextIcon, FolderIcon, HistoryIcon, MailIcon, MoreHorizontalIcon, PlusIcon, SettingsIcon, SignatureIcon, TagIcon, UsersIcon } from "lucide-react";
+import { FileTextIcon, FolderIcon, HistoryIcon, MailIcon, MoreHorizontalIcon, PlusIcon, SettingsIcon, TagIcon, UsersIcon } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -10,31 +10,34 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Input } from "@/components/ui/input";
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupContent, SidebarGroupLabel, SidebarHeader,
-  SidebarInset, SidebarMenu, SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarProvider,
+  SidebarInset, SidebarMenu, SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarProvider, useSidebar,
 } from "@/components/ui/sidebar";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import {
-  ampel, kannMail, kh, mitHtml, mitRegeln, type Ansicht as AnsichtT, type Datei, type Einstellungen as EinstellungenT, type Gruppe, type Mandant, type Protokollzeile,
-  type Signatur, type Status, type Vorlage, type Ziel,
-} from "@/lib/kh";
+import { Teiler, useGroesse } from "@/components/Teiler";
+import { ampel, type Anpassung, fehlertext, htmlVon, kannMail, kh, mitRegeln, mitStandard, type Fassung, type StandardAdressen, type Ansicht as AnsichtT, type Datei, type Gruppe, type Mandant, type Protokollzeile, type Status, type Vorlage, type Ziel } from "@/lib/kh";
 import { Mandanten, type Quelle } from "@/ansichten/Mandanten";
 import { Serienmail } from "@/ansichten/Serienmail";
 import { Vorlagen } from "@/ansichten/Vorlagen";
-import { Signaturen } from "@/ansichten/Signaturen";
 import { Protokoll } from "@/ansichten/Protokoll";
 import { Einstellungen } from "@/ansichten/Einstellungen";
 import { cn } from "@/lib/utils";
 
-export type Ansicht = "mandanten" | "serienmail" | "vorlagen" | "signaturen" | "protokoll" | "einstellungen";
+export type Ansicht = "mandanten" | "serienmail" | "vorlagen" | "protokoll" | "einstellungen";
 
 /** Entwurf der Serienmail bleibt erhalten, wenn man zwischendurch die Ansicht wechselt. */
 export interface Entwurf {
-  /** html = formatierter Mailtext; signaturId null = Standard-Signatur aus den Einstellungen. */
-  vorlageId: string | null; betreff: string; html: string; signaturId: string | null; alle: Datei[]; pro: Datei[];
+  vorlageId: string | null; betreff: string; text: string; html: string; alle: Datei[]; pro: Datei[];
   /** Regel für alle Empfänger; `wahl` überschreibt sie pro Mandant (Nummer → Adressen). */
   ziel: Ziel; wahl: Record<number, string[]>;
+  /** Pro Mandant beim Durchgehen angepasste Fassung (fertiger Text, Platzhalter schon ersetzt). */
+  anpassung: Record<number, Fassung>;
+  /** Pro Mandant nur für diesen Versand: bearbeitete (ersatz) und von Hand ergänzte (extra) Adressen. */
+  adressen: Record<number, Anpassung>;
+  /** Empfänger von Hand, die keine Mandanten sind. Nummer ist negativ, damit sie nie mit einer Mandantennummer kollidiert. */
+  weitere: Weiterer[];
 }
+export interface Weiterer { nummer: number; name: string; adresse: string }
 
 export default function App() {
   const [ansicht, setAnsicht] = useState<Ansicht>("mandanten");
@@ -47,11 +50,12 @@ export default function App() {
   const [ladefehler, setLadefehler] = useState<string | null>(null);
   const [auswahl, setAuswahl] = useState<Set<number>>(new Set());
   const [vorlagen, setVorlagen] = useState<Vorlage[]>([]);
-  const [signaturen, setSignaturen] = useState<Signatur[]>([]);
   const [gruppen, setGruppen] = useState<Gruppe[]>([]);
   const [tabelle, setTabelle] = useState<AnsichtT>({});
   const [protokoll, setProtokoll] = useState<Protokollzeile[]>([]);
-  const [entwurf, setEntwurf] = useState<Entwurf>({ vorlageId: null, betreff: "", html: "", signaturId: null, alle: [], pro: [], ziel: "standard", wahl: {} });
+  const [standard, setStandard] = useState<StandardAdressen>({});
+  const seitenleiste = useGroesse("seitenleiste", 256, 200, () => 440);
+  const [entwurf, setEntwurf] = useState<Entwurf>({ vorlageId: null, betreff: "", text: "", html: "", alle: [], pro: [], ziel: "standard", wahl: {}, anpassung: {}, adressen: {}, weitere: [] });
   const [gruppenDialog, setGruppenDialog] = useState<{ id?: string; name: string; mitglieder: number[] } | null>(null);
   const [loeschen, setLoeschen] = useState<Gruppe | null>(null);
   const speicherTakt = useRef<number>(0);
@@ -72,7 +76,7 @@ export default function App() {
       if (neu) toast.success(`${d.mandanten.length} Mandanten gescannt`, { description: d.hinweise.join(" · ") || undefined });
     } catch (f) {
       setRoh([]);
-      setLadefehler(f instanceof Error ? f.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "") : String(f));
+      setLadefehler(fehlertext(f));
     } finally { setLaedt(false); setScan(null); ladeStatus(); }
   }, [ladeStatus]);
 
@@ -80,18 +84,24 @@ export default function App() {
     const ab = kh().aufScan((fertig, gesamt) => setScan({ fertig, gesamt }));
     ladeStatus(); ladeProtokoll(); scanne();
     kh().gruppen().then(setGruppen);
+    kh().standardAdressen().then(setStandard);
     kh().ansicht().then(setTabelle);
-    kh().signaturen().then(setSignaturen);
-    kh().vorlagen().then((roh) => {
-      const v = roh.map(mitHtml);
+    kh().vorlagen().then((v) => {
       setVorlagen(v);
-      if (v[0]) setEntwurf((e) => (e.vorlageId ? e : { ...e, vorlageId: v[0].id, betreff: v[0].betreff, html: v[0].html }));
+      if (v[0]) setEntwurf((e) => (e.vorlageId ? e : { ...e, vorlageId: v[0].id, betreff: v[0].betreff, text: v[0].text, html: htmlVon(v[0]) }));
     });
     return ab;
   }, [ladeStatus, ladeProtokoll, scanne]);
 
-  // Abgeschaltete Prüfregeln wirken überall: Ampel, Filter, {{FehlendeAngaben}}
-  const mandanten = useMemo(() => roh.map((m) => mitRegeln(m, status?.einstellungen.regeln)), [roh, status?.einstellungen.regeln]);
+  // Abgeschaltete Prüfregeln wirken überall: Ampel, Filter, {{FehlendeAngaben}}; festgelegte Standard-Adressen ebenso
+  const mandanten = useMemo(() => roh.map((m) => mitStandard(mitRegeln(m, status?.einstellungen.regeln), standard)), [roh, status?.einstellungen.regeln, standard]);
+  const setzeStandard = async (nummer: number, liste: string[] | null) => {
+    try {
+      setStandard(await kh().setzeStandardAdressen(nummer, liste));
+      toast.success(liste?.length ? "Standard-Adressen gespeichert" : "Wieder DATEV-Standard");
+      return true;
+    } catch (f) { toast.error("Nicht gespeichert", { description: fehlertext(f) }); return false; }
+  };
 
   const setzeTabelle = (a: AnsichtT) => {
     setTabelle(a);
@@ -100,21 +110,11 @@ export default function App() {
   };
   const speichereGruppen = async (liste: Gruppe[]) => {
     try { setGruppen(await kh().speichereGruppen(liste)); return true; }
-    catch (f) { toast.error("Gruppen nicht gespeichert", { description: String(f) }); return false; }
+    catch (f) { toast.error("Gruppen nicht gespeichert", { description: fehlertext(f) }); return false; }
   };
   const speichereVorlagen = async (liste: Vorlage[]) => {
-    try { setVorlagen((await kh().speichereVorlagen(liste)).map(mitHtml)); return true; }
-    catch (f) { toast.error("Vorlagen nicht gespeichert", { description: String(f) }); return false; }
-  };
-  const speichereSignaturen = async (liste: Signatur[]) => {
-    try { setSignaturen(await kh().speichereSignaturen(liste)); return true; }
-    catch (f) { toast.error("Signaturen nicht gespeichert", { description: String(f) }); return false; }
-  };
-  /** Nur einzelne Einstellungen ändern (Kanzlei-Signatur, Standard-Signatur), ohne neuen Scan. */
-  const speichereEinstellung = async (teil: Partial<EinstellungenT>) => {
-    if (!status) return false;
-    try { await kh().speichereEinstellungen({ ...status.einstellungen, ...teil }); await ladeStatus(); return true; }
-    catch (f) { toast.error("Nicht gespeichert", { description: String(f) }); return false; }
+    try { setVorlagen(await kh().speichereVorlagen(liste)); return true; }
+    catch (f) { toast.error("Vorlagen nicht gespeichert", { description: fehlertext(f) }); return false; }
   };
 
   const zuGruppe = (id: string | null, nummern: number[]) => {
@@ -154,14 +154,14 @@ export default function App() {
   const nav: { id: Ansicht; titel: string; icon: typeof UsersIcon; badge?: number }[] = [
     { id: "serienmail", titel: "Serienmail", icon: MailIcon, badge: auswahl.size || undefined },
     { id: "vorlagen", titel: "Vorlagen", icon: FileTextIcon },
-    { id: "signaturen", titel: "Signaturen", icon: SignatureIcon },
     { id: "protokoll", titel: "Protokoll", icon: HistoryIcon },
   ];
 
   return (
     <TooltipProvider delayDuration={400}>
-      <SidebarProvider className="bg-transparent">
+      <SidebarProvider className="bg-transparent" style={{ "--sidebar-width": `${seitenleiste.wert}px` } as React.CSSProperties}>
         <Sidebar collapsible="icon" className="border-r-0">
+          <SeitenleistenTeiler groesse={seitenleiste} />
           <SidebarHeader className="ziehen h-[52px] justify-center px-3">
             <div className="flex items-center gap-2.5 overflow-hidden">
               <Marke />
@@ -259,17 +259,16 @@ export default function App() {
             <Mandanten mandanten={mandanten} stand={stand} laedt={laedt} scan={scan} fehler={ladefehler} status={status} protokoll={protokoll}
               auswahl={auswahl} setAuswahl={setAuswahl} gruppen={gruppen} quelle={quelle} ansicht={tabelle} setAnsicht={setzeTabelle}
               neuScannen={() => scanne(true)} anschreiben={() => setAnsicht("serienmail")} zuEinstellungen={() => setAnsicht("einstellungen")}
-              zuGruppe={zuGruppe} ausGruppe={ausGruppe} />
+              zuGruppe={zuGruppe} ausGruppe={ausGruppe} setzeStandard={setzeStandard} />
           )}
           {ansicht === "serienmail" && (
-            <Serienmail mandanten={mandanten} auswahl={auswahl} setAuswahl={setAuswahl} vorlagen={vorlagen} signaturen={signaturen} status={status} gruppen={gruppen}
+            <Serienmail mandanten={mandanten} auswahl={auswahl} setAuswahl={setAuswahl} vorlagen={vorlagen} status={status} gruppen={gruppen} setzeStandard={setzeStandard}
               entwurf={entwurf} setEntwurf={setEntwurf} zuMandanten={() => zeige({ art: "alle" })} nachVersand={ladeProtokoll} />
           )}
-          {ansicht === "vorlagen" && <Vorlagen vorlagen={vorlagen} speichern={speichereVorlagen} status={status} />}
-          {ansicht === "signaturen" && <Signaturen signaturen={signaturen} speichern={speichereSignaturen} status={status} speichereEinstellung={speichereEinstellung} />}
+          {ansicht === "vorlagen" && <Vorlagen vorlagen={vorlagen} speichern={speichereVorlagen} />}
           {ansicht === "protokoll" && <Protokoll zeilen={protokoll} neuLaden={ladeProtokoll} status={status} />}
           {ansicht === "einstellungen" && (
-            <Einstellungen status={status} gespeichert={async () => { await ladeStatus(); await scanne(true); }} pruefen={ladeStatus} zuSignaturen={() => setAnsicht("signaturen")} />
+            <Einstellungen status={status} gespeichert={async () => { await ladeStatus(); await scanne(false); }} pruefen={ladeStatus} />
           )}
         </SidebarInset>
       </SidebarProvider>
@@ -334,4 +333,11 @@ export function Kopf({ titel, unter, children }: { titel: string; unter?: React.
       <div className="ms-auto flex items-center gap-2">{children}</div>
     </header>
   );
+}
+
+/** Breite der Seitenleiste ziehen (nicht, wenn sie auf Symbole eingeklappt ist). */
+function SeitenleistenTeiler({ groesse }: { groesse: ReturnType<typeof useGroesse> }) {
+  const { state } = useSidebar();
+  if (state === "collapsed") return null;
+  return <div className="absolute inset-y-0 -right-1 z-20 flex"><Teiler richtung="x" groesse={groesse} label="Breite der Seitenleiste" className="h-full" /></div>;
 }

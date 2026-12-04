@@ -1,4 +1,4 @@
-// Ende-zu-Ende: echte App (Electron) gegen den Fake-DATEVconnect mit Windows-Anmeldung.
+// Ende-zu-Ende: echte App (Electron) gegen den Fake-DATEVconnect (ohne Anmeldung; zum Schluss: mit Windows-Anmeldung wie in der Kanzlei).
 // Start: npm run pruefe:app   (startet den Fake selbst, eigener Datenordner, Timos Daten bleiben unberührt)
 import { _electron as electron } from "playwright-core";
 import { spawn } from "node:child_process";
@@ -16,8 +16,8 @@ let fehler = 0;
 const pruefe = (ok, text) => { console.log(`${ok ? "OK  " : "FAIL"} ${text}`); if (!ok) fehler++; };
 const bild = (seite, name) => seite.screenshot({ path: path.join(BILDER, name) });
 
-function starteFake() {
-  const p = spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(WURZEL, "tests", "fake-datevconnect.ps1"), "-Port", String(PORT)], { windowsHide: true });
+function starteFake(port = PORT, mitAnmeldung = false) {
+  const p = spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(WURZEL, "tests", "fake-datevconnect.ps1"), "-Port", String(port), ...(mitAnmeldung ? ["-MitAnmeldung"] : [])], { windowsHide: true });
   return new Promise((ok) => p.stdout.on("data", (d) => { if (String(d).includes("auf http")) ok(p); }));
 }
 
@@ -36,10 +36,10 @@ const nummern = (seite) => seite.$$eval("tr[data-nummer]", (tr) => tr.map((t) =>
 const fake = await starteFake();
 const daten = fs.mkdtempSync(path.join(os.tmpdir(), "kh-e2e-"));
 try {
-  // ---- 1. Scan über DATEVconnect mit Windows-Anmeldung ----
+  // ---- 1. Scan über DATEVconnect (ohne Anmeldung) ----
   const basis = { datevconnect: `http://localhost:${PORT}/datev/api/master-data/v1`, demo: false, versand: "eml", design: "hell" };
   let { app, seite } = await starteApp(daten, basis);
-  pruefe((await seite.getAttribute("[data-verbindung]", "data-verbindung")) === "ok", "DATEVconnect verbunden (Windows-Anmeldung)");
+  pruefe((await seite.getAttribute("[data-verbindung]", "data-verbindung")) === "ok", "DATEVconnect verbunden (ohne Anmeldung)");
   await seite.waitForSelector("tr[data-nummer]", { timeout: 20000 });
   const ampeln = Object.fromEntries(await seite.$$eval("tr[data-nummer]", (tr) => tr.map((t) => [t.dataset.nummer, t.querySelector("[data-ampel]")?.dataset.ampel])));
   pruefe(JSON.stringify([10001, 10002, 10003, 10004, 10006, 10007].map((n) => ampeln[n])) === JSON.stringify(["ok", "fehlt", "fehlt", "fehlt", "fehlt", "pruefen"]), "Ampeln der Testfälle");
@@ -125,7 +125,7 @@ try {
   pruefe(emls.length === 1 && emls[0].includes("_10004_"), `eine .eml für 10004 (${emls})`);
   const eml = fs.readFileSync(path.join(aus, emls[0]), "utf8");
   const b64 = (s) => Buffer.from(s, "utf8").toString("base64");
-  pruefe(eml.startsWith("X-Unsent: 1\r\nTo: info@malerbetrieb-test.example"), ".eml-Kopf: X-Unsent und Empfänger");
+  pruefe(eml.startsWith("X-Unsent: 1\r\nBcc: info@malerbetrieb-test.example"), ".eml-Kopf: X-Unsent und Empfänger");
   pruefe(eml.includes(b64("Merkblatt Übersicht.pdf")) && eml.includes(b64("10004_Test-Bescheid.pdf")) && eml.includes(Buffer.from("%PDF-1.4 Bescheid 10004").toString("base64")), ".eml enthält beide Anhänge mit Inhalt");
 
   // ---- 8. Protokoll + „Zuletzt angeschrieben“ ----
@@ -153,6 +153,16 @@ try {
   await bild(seite, "6-adresswahl-hell.png");
   await seite.keyboard.press("Escape");
   pruefe(await an(10026) === "buchhaltung.nowak-maschinenbau@example.com;ralf.nowak@example.com", `eigene Wahl pro Mandant (${await an(10026)})`);
+  // ---- 8c. Durchgehen: Mail für einen Mandanten anpassen, Wert per Platzhalter-Knopf ----
+  await seite.click("[data-knopf=anpassen]");
+  await seite.click("#eigen-text");
+  await seite.keyboard.press("Control+End");
+  await seite.keyboard.type("\nPS für ");
+  await seite.click("[data-anpassen] [data-platzhalter=Name]");
+  await seite.click("[data-knopf=anpassen-fertig]");
+  const angepasst = await seite.$$eval("[data-empfaenger] li", (li) => li.filter((l) => l.querySelector("[data-angepasst]")).length);
+  pruefe(angepasst === 1 && (await seite.textContent("[data-vorschau]")).includes("PS für "), "eigene Fassung für einen Mandanten");
+  await bild(seite, "7-durchgehen-hell.png");
   for (const n of [10002, 10026]) await seite.click(`[data-empfaenger] li[data-nummer="${n}"] button[aria-label$=entfernen]`);
   await seite.click("[data-ansicht=mandanten]");
 
@@ -161,60 +171,12 @@ try {
   await seite.click("[data-knopf=neue-vorlage]");
   await seite.fill("#v-name", "Test: Vollmacht anfordern");
   await seite.fill("#v-betreff", "Vollmacht für {{Name}}");
-  await seite.click("#v-text");
-  for (const z of ["{{Anrede}}", "", "bitte senden Sie uns die Vollmacht zurück.", "", "{{Grussformel}}"]) { await seite.keyboard.type(z); await seite.keyboard.press("Enter"); }
-  await seite.click("[data-texteditor=v-text] ~ div button:has-text('Signatur')");
-  // Formatieren: „Vollmacht“ in Arial 14 pt, rot, gelb markiert
-  const markiere = (id, wort) => seite.evaluate(([id, wort]) => {
-    const w = document.createTreeWalker(document.getElementById(id), NodeFilter.SHOW_TEXT);
-    for (let n; (n = w.nextNode());) { const i = n.textContent.indexOf(wort); if (i >= 0) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + wort.length); getSelection().removeAllRanges(); getSelection().addRange(r); return; } }
-  }, [id, wort]);
-  const format = async (id, art, wert) => {
-    await markiere(id, "Vollmacht");
-    await seite.click(`[data-texteditor=${id}] [data-format=${art}]`);
-    if (wert) await seite.click(`[role=option][data-${art}="${wert}"], [data-palette] [data-farbe="${wert}"]`);
-    await seite.waitForTimeout(150);
-  };
-  await format("v-text", "schrift", "Arial");
-  await format("v-text", "groesse", "14");
-  await format("v-text", "farbwahl", "#C00000");
-  await format("v-text", "markerwahl", "#FFFF00");
-  await bild(seite, "7-vorlage-formatiert-hell.png");
+  await seite.click("#v-text"); // formatierter Editor: tippen statt fill (Eingabetaste = neuer Absatz)
+  await seite.keyboard.type("{{Anrede}}\n\nbitte senden Sie uns die Vollmacht zurück.\n\n{{Grussformel}}\n{{Signatur}}");
   await seite.click("[data-knopf=vorlage-speichern]");
   await seite.waitForSelector("[data-vorlage='Test: Vollmacht anfordern']");
   const vl = () => JSON.parse(fs.readFileSync(path.join(daten, "vorlagen.json"), "utf8"));
   pruefe(vl().length === 3 && vl()[2].betreff === "Vollmacht für {{Name}}", "Vorlage gespeichert (mit Umlaut)");
-  const vh = vl()[2].html;
-  pruefe(/Arial/.test(vh) && /14pt/.test(vh) && /color: #C00000/i.test(vh) && /background-color/.test(vh) && !/<font/i.test(vh), "Vorlage formatiert: Schrift, Größe, Farbe, Markierung");
-  pruefe(vl()[2].text.startsWith("{{Anrede}}\n\nbitte senden Sie uns die Vollmacht zurück."), "Vorlage auch als Klartext");
-
-  // ---- 9b. Eigene Signatur + Kanzlei, formatierte Serienmail als .eml (HTML) ----
-  await seite.click("[data-ansicht=signaturen]");
-  await seite.click("[data-knopf=neue-signatur]");
-  await seite.fill("#s-name", "Test: Lohn");
-  await seite.click("#s-text");
-  await seite.keyboard.type("Timo Bergmann"); await seite.keyboard.press("Enter"); await seite.keyboard.type("Lohnbuchhaltung");
-  await seite.click("[data-knopf=signatur-speichern]");
-  await seite.waitForSelector("[data-signatur-nav='Test: Lohn']");
-  await bild(seite, "8-signaturen-hell.png");
-  const sd = JSON.parse(fs.readFileSync(path.join(daten, "signaturen.json"), "utf8"));
-  pruefe(sd.length === 1 && sd[0].mitKanzlei && sd[0].html.includes("Lohnbuchhaltung"), "eigene Signatur gespeichert");
-  await seite.click("[data-ansicht=mandanten]");
-  await seite.click('tr[data-nummer="10001"] button[role=checkbox]');
-  await seite.click("[data-knopf=anschreiben]");
-  await seite.click("#vorlage");
-  await seite.click("[role=option]:has-text('Test: Vollmacht anfordern')");
-  pruefe((await seite.textContent("[data-feld=signatur]")).includes("Test: Lohn"), "neue Signatur ist Standard in der Serienmail");
-  const vorher = new Set(fs.readdirSync(aus));
-  await seite.click("[data-knopf=erstellen]");
-  await seite.waitForSelector("text=als .eml-Datei gespeichert", { timeout: 15000 });
-  const neueEml = fs.readFileSync(path.join(aus, fs.readdirSync(aus).find((f) => !vorher.has(f))), "utf8");
-  const htmlTeil = Buffer.from(/Content-Type: text\/html; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n([A-Za-z0-9+/=\r\n]+)/.exec(neueEml)?.[1] ?? "", "base64").toString("utf8");
-  pruefe(/multipart\/alternative/.test(neueEml) && /14pt/.test(htmlTeil) && htmlTeil.includes("Timo Bergmann") && htmlTeil.includes("Ihr Team der Steuerkanzlei") && !/https?:\/\//.test(htmlTeil),
-    ".eml mit HTML: Formatierung, eigene + Kanzlei-Signatur, keine Fremd-Adressen");
-
-  await seite.click("[data-ansicht=vorlagen]");
-  await seite.click("[data-vorlage='Test: Vollmacht anfordern']");
   await seite.click("[data-knopf=vorlage-loeschen]");
   await seite.click("[role=alertdialog] button:has-text('Löschen')");
   await seite.waitForSelector("[data-vorlage='Test: Vollmacht anfordern']", { state: "detached" });
@@ -246,6 +208,15 @@ try {
   await seite.waitForSelector("[role=alert]", { timeout: 20000 });
   pruefe((await seite.getAttribute("[data-verbindung]", "data-verbindung")) === "aus", "Fehlerbild bei toter Adresse");
   await app.close();
+
+  // ---- 12b. Server verlangt Windows-Anmeldung → App meldet sich mit dem Windows-Konto an (nur bei diesem Server) ----
+  const mitAnmeldung = await starteFake(PORT + 1, true);
+  try {
+    ({ app, seite } = await starteApp(daten, { ...basis, datevconnect: `http://localhost:${PORT + 1}/datev/api/master-data/v1/clients?select=number,name` }));
+    await seite.waitForSelector("tr[data-nummer]", { timeout: 20000 });
+    pruefe((await seite.getAttribute("[data-verbindung]", "data-verbindung")) === "ok", "Windows-Anmeldung: Server mit Anmeldung liefert Daten");
+    await app.close();
+  } finally { mitAnmeldung.kill(); }
 
   // ---- 13. Dunkel ----
   ({ app, seite } = await starteApp(daten, { ...basis, design: "dunkel" }));
