@@ -335,8 +335,8 @@ export function Serienmail({ mandanten, auswahl, setAuswahl, vorlagen, signature
               return (
                 <>
                   <dl className="grid grid-cols-[4.5rem_1fr] gap-x-3 gap-y-1 border-b px-4 py-3 text-sm">
-                    <dt className="text-muted-foreground">An</dt><dd className="font-medium">{v.name} <span className="kennung text-xs text-muted-foreground">{v.nummer > 0 ? v.nummer : "manuell"}</span></dd>
-                    <dt className="text-muted-foreground">BCC</dt><dd className="break-all">{vAn.join(", ")}</dd>
+                    <dt className="text-muted-foreground">Mandant</dt><dd className="font-medium">{v.name} <span className="kennung text-xs text-muted-foreground">{v.nummer > 0 ? v.nummer : "manuell"}</span></dd>
+                    <dt className="text-muted-foreground">An</dt><dd className="break-all" data-vorschau-an>{vAn.join(", ")}</dd>
                     {!bearbeiten && <><dt className="text-muted-foreground">Betreff</dt><dd className="font-medium">{betreff}</dd></>}
                     {anh.length > 0 && <><dt className="text-muted-foreground">Anhänge</dt><dd className="text-xs">{anh.map((d) => d.name).join(", ")}</dd></>}
                   </dl>
@@ -401,7 +401,7 @@ export function Serienmail({ mandanten, auswahl, setAuswahl, vorlagen, signature
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{gehen.length} {gehen.length === 1 ? "Mail" : "Mails"} jetzt senden?</AlertDialogTitle>
-            <AlertDialogDescription>Alle Mails gehen sofort über den SMTP-Server hinaus. Das lässt sich nicht zurückholen. Empfänger stehen in BCC. Prüfen Sie vorher die Vorschau.</AlertDialogDescription>
+            <AlertDialogDescription>Alle Mails gehen sofort über den SMTP-Server hinaus. Das lässt sich nicht zurückholen. Jeder Mandant bekommt eine eigene Mail, seine Adressen stehen im Feld An. Prüfen Sie vorher die Vorschau.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Abbrechen</AlertDialogCancel>

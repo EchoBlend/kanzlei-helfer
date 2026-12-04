@@ -86,11 +86,12 @@ function bereiteHtml(roh, grund) {
   return { html: htmlDokument(h, grund), bilder };
 }
 
-/** Empfänger stehen immer in BCC (Datenschutz: Empfänger sehen einander nie).
+/** Empfänger stehen im Feld An. Jeder Mandant bekommt eine eigene Mail – fremde Mandanten sehen einander nie;
+ * mehrere Adressen desselben Mandanten (z. B. Gesellschafter, Ehepartner) stehen gemeinsam im An-Feld.
  * .eml mit X-Unsent: 1 — Outlook öffnet die Datei als neue, ungesendete Mail mit Senden-Knopf.
  * Mit m.html: Klartext + formatierte Fassung (multipart/alternative), Bilder eingebettet (multipart/related). */
 function baueEml(m, anhaenge = []) {
-  const kopf = `X-Unsent: 1\r\nBcc: ${[].concat(m.an).join(",\r\n ")}\r\nSubject: ${kopfText(m.betreff)}\r\nMIME-Version: 1.0\r\n`;
+  const kopf = `X-Unsent: 1\r\nTo: ${[].concat(m.an).join(",\r\n ")}\r\nSubject: ${kopfText(m.betreff)}\r\nMIME-Version: 1.0\r\n`;
   let text = `Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${zeilen76(b64(crlf(m.text)))}\r\n`;
   const formatiert = m.formatiert ?? (m.html ? bereiteHtml(m.html) : null);
   if (formatiert) {
@@ -142,7 +143,7 @@ try { $ol = New-Object -ComObject Outlook.Application } catch {
 foreach ($x in $auftrag.mails) {
   try {
     $i = $ol.CreateItem(0)
-    $i.BCC = (@($x.an) -join '; '); $i.Subject = $x.betreff; $i.Categories = 'Kanzlei-Helfer'
+    $i.To = (@($x.an) -join '; '); $i.Subject = $x.betreff; $i.Categories = 'Kanzlei-Helfer'
     foreach ($p in @($x.anhaenge)) { if ($p) { [void]$i.Attachments.Add([string]$p) } }
     # Eingebettete Bilder: Anhang mit Content-ID (PR_ATTACH_CONTENT_ID), versteckt (PR_ATTACHMENT_HIDDEN); das HTML zeigt auf cid:
     foreach ($b in @($x.bilder)) { if ($b) {
@@ -192,7 +193,18 @@ function viaOutlook(mails, tmpOrdner) {
   });
 }
 
-/** Direktversand über den SMTP-Server des Mail-Anbieters (kein Outlook nötig). Empfänger immer in BCC. */
+/** Eine SMTP-Mail: Empfänger des Mandanten im Feld An, die eigene Kopie („Kopie an“) als BCC. */
+const smtpNachricht = (m, smtp) => ({
+  from: smtp.name ? { name: smtp.name, address: smtp.absender } : smtp.absender,
+  to: m.an, ...(smtp.bcc ? { bcc: [smtp.bcc] } : {}), subject: m.betreff, text: crlf(m.text),
+  ...(m.formatiert ? { html: m.formatiert.html } : {}),
+  attachments: [
+    ...(m.formatiert?.bilder ?? []).map((b) => ({ filename: b.name, content: b.daten, contentType: b.typ, cid: b.cid, contentDisposition: "inline" })),
+    ...m.anhaenge.map((p) => ({ filename: path.basename(p), path: p })),
+  ],
+});
+
+/** Direktversand über den SMTP-Server des Mail-Anbieters (kein Outlook nötig). Empfänger im Feld An, je Mandant eine Mail; die eigene Kopie als BCC. */
 async function viaSmtp(mails, smtp, passwort) {
   const nodemailer = require("nodemailer");
   const transport = nodemailer.createTransport({
@@ -204,15 +216,7 @@ async function viaSmtp(mails, smtp, passwort) {
   try {
     for (const m of mails) {
       try {
-        await transport.sendMail({
-          from: smtp.name ? { name: smtp.name, address: smtp.absender } : smtp.absender,
-          bcc: [...m.an, ...(smtp.bcc ? [smtp.bcc] : [])], subject: m.betreff, text: crlf(m.text),
-          ...(m.formatiert ? { html: m.formatiert.html } : {}),
-          attachments: [
-            ...(m.formatiert?.bilder ?? []).map((b) => ({ filename: b.name, content: b.daten, contentType: b.typ, cid: b.cid, contentDisposition: "inline" })),
-            ...m.anhaenge.map((p) => ({ filename: path.basename(p), path: p })),
-          ],
-        });
+        await transport.sendMail(smtpNachricht(m, smtp));
         ergebnisse.push({ nummer: m.nummer, ok: true, info: "" });
       } catch (f) { ergebnisse.push({ nummer: m.nummer, ok: false, info: f.message }); }
     }
@@ -293,4 +297,4 @@ function outlookVorhanden() {
   return outlookDa;
 }
 
-module.exports = { baueEml, bereiteHtml, erstelleMails, smtpTest, waehleVersand, outlookVorhanden, MAX_ANHANG };
+module.exports = { baueEml, bereiteHtml, erstelleMails, smtpTest, smtpNachricht, waehleVersand, outlookVorhanden, MAX_ANHANG };

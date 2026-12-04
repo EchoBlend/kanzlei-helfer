@@ -9,6 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { execFileSync } from "node:child_process";
 
 const WURZEL = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 let fehler = 0;
@@ -40,6 +41,23 @@ const zieheUm = async (seite, sel, dx) => {
   await seite.mouse.move(b.x + b.width / 2 + dx, b.y + b.height / 2, { steps: 5 });
   await seite.mouse.up();
 };
+
+// Testschrift „nachträglich installieren“ (pro Benutzer, wie Rechtsklick → Installieren) und wieder entfernen
+const TESTSCHRIFT = path.join(WURZEL, "tests", "schrift", "KH-Testschrift.ttf");
+const SCHRIFT_REG = "HKCU\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Fonts";
+const schriftZiel = process.platform === "win32"
+  ? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "Microsoft", "Windows", "Fonts", "KH-Testschrift-Editortest.ttf")
+  : path.join(os.homedir(), ".local", "share", "fonts", "KH-Testschrift-Editortest.ttf");
+const schriftInstallieren = () => {
+  fs.mkdirSync(path.dirname(schriftZiel), { recursive: true });
+  fs.copyFileSync(TESTSCHRIFT, schriftZiel);
+  if (process.platform === "win32") execFileSync("reg", ["add", SCHRIFT_REG, "/v", "KH Testschrift (TrueType)", "/t", "REG_SZ", "/d", schriftZiel, "/f"]);
+};
+const schriftEntfernen = () => {
+  fs.rmSync(schriftZiel, { force: true });
+  if (process.platform === "win32") try { execFileSync("reg", ["delete", SCHRIFT_REG, "/v", "KH Testschrift (TrueType)", "/f"], { stdio: "ignore" }); } catch { /* war nicht da */ }
+};
+schriftEntfernen();
 
 let { app, seite } = await starte();
 try {
@@ -177,8 +195,28 @@ try {
   pruefe(/color: #0070C0/i.test(html6) && html6.includes("Timo Bergmann") && html6.indexOf("Timo Bergmann") < html6.indexOf("Ihr Team der Steuerkanzlei") && !/rgba?\(/i.test(html6),
     "Mail: eigene Signatur (blau, Hex), Kanzlei-Signatur darunter");
   pruefe(text6.includes("Timo Bergmann – Lohnbuchhaltung") && text6.includes("Ihr Team der Steuerkanzlei") && !/</.test(text6), "Klartext mit beiden Signaturen");
+
+  // 7. Schrift nachträglich installieren, während die App läuft: erscheint in der Liste (Fenster wieder vorne / Ansicht neu)
+  await seite.click("[data-ansicht=einstellungen]");
+  const vorher7 = await seite.evaluate(() => window.kh.schriften());
+  pruefe(!vorher7.includes("KH Testschrift"), "Testschrift vor der Installation nicht in der Liste");
+  schriftInstallieren();
+  await seite.click("[data-ansicht=vorlagen]");
+  await seite.click("[data-ansicht=einstellungen]");
+  await seite.click("[data-feld=schrift]");
+  const da7 = await seite.waitForSelector('[role=option][data-schrift="KH Testschrift"]', { timeout: 15000 }).then(() => true).catch(() => false);
+  pruefe(da7, "nachträglich (pro Benutzer) installierte Schrift erscheint ohne Neustart in der Liste");
+  await seite.keyboard.press("Escape");
+  // Nur zur Info: Kann Chromium die neue Schrift schon zeichnen? (sonst nach Neustart der App)
+  const zeichnet = await seite.evaluate(() => { const c = document.createElement("canvas").getContext("2d"); c.font = "40px monospace"; const a = c.measureText("abc").width; c.font = "40px 'KH Testschrift', monospace"; return c.measureText("abc").width !== a; });
+  console.log(`INFO Testschrift wird ${zeichnet ? "sofort" : "nicht sofort"} gezeichnet`);
+  await app.close();
+  ({ app, seite } = await starte());
+  const nachNeustart = await seite.evaluate(() => { const c = document.createElement("canvas").getContext("2d"); c.font = "40px monospace"; const a = c.measureText("abc").width; c.font = "40px 'KH Testschrift', monospace"; return c.measureText("abc").width !== a; });
+  console.log(`INFO Testschrift nach Neustart ${nachNeustart ? "gezeichnet" : "nicht gezeichnet"}`);
 } finally {
   await app.close();
+  schriftEntfernen();
 }
 fs.rmSync(daten, { recursive: true, force: true });
 console.log(fehler ? `\n${fehler} Prüfung(en) fehlgeschlagen` : "\nEditor und Größen: alles gut");

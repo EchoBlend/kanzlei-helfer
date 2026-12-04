@@ -46,12 +46,18 @@ export function istInstalliert(name: string) {
   gemessen.set(name, ja);
   return ja;
 }
-/** Vom PC gemeldete Schriften (Windows-Schriftenverwaltung); leer, bis die Liste da ist. */
+/** Vom PC gemeldete Schriften (lokal aus den Schriftdateien, electron/schriften.cjs); leer, bis die Liste da ist. */
 let system: string[] = [];
-let geladen: Promise<void> | null = null;
-/** Liste einmal holen; `fertig` meldet, wann neu gezeichnet werden kann. */
+let laeuft: Promise<void> | null = null;
+/**
+ * Liste (neu) holen – bei jedem Öffnen eines Editors und wenn das Fenster wieder in den Vordergrund kommt,
+ * damit gerade installierte Schriften erscheinen. `fertig` nur, wenn sich etwas geändert hat.
+ */
 export function ladeSystemSchriften(holen: () => Promise<string[]>, fertig: () => void) {
-  geladen ??= holen().then((l) => { system = Array.isArray(l) ? l.filter((n) => typeof n === "string") : []; fertig(); }).catch(() => {});
+  laeuft ??= holen().then((l) => {
+    const neu = Array.isArray(l) ? l.filter((n) => typeof n === "string") : [];
+    if (neu.join("\n") !== system.join("\n")) { system = neu; fertig(); }
+  }).catch(() => {}).finally(() => { laeuft = null; });
 }
 /**
  * Angebotene Schriften: alle installierten wie in Outlook, dazu die gängigen aus der Grundliste, die hier

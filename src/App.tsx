@@ -101,9 +101,14 @@ export default function App() {
     return ab;
   }, [ladeStatus, ladeProtokoll, scanne]);
 
-  // Installierte Schriften erst holen, wenn ein Editor oder die Schrift-Einstellung gebraucht wird (lokal, einmal je Start)
+  // Installierte Schriften holen, wenn ein Editor oder die Schrift-Einstellung gebraucht wird – und erneut, wenn das
+  // Fenster wieder vorne ist (gerade installierte Schrift). Rein lokal: die App liest die Schriftdateien des PCs.
   useEffect(() => {
-    if (["serienmail", "vorlagen", "signaturen", "einstellungen"].includes(ansicht)) ladeSystemSchriften(() => kh().schriften(), () => setSchriftStand((n) => n + 1));
+    if (!["serienmail", "vorlagen", "signaturen", "einstellungen"].includes(ansicht)) return;
+    const laden = () => ladeSystemSchriften(() => kh().schriften(), () => setSchriftStand((n) => n + 1));
+    laden();
+    window.addEventListener("focus", laden);
+    return () => window.removeEventListener("focus", laden);
   }, [ansicht]);
 
   // Abgeschaltete Prüfregeln wirken überall: Ampel, Filter, {{FehlendeAngaben}}; festgelegte Standard-Adressen ebenso

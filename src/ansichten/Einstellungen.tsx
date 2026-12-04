@@ -111,7 +111,7 @@ export function Einstellungen({ status, gespeichert, pruefen, zuSignaturen }: { 
                 <div className="grid gap-1.5"><Label htmlFor="e-sc">Kopie an (Blindkopie, optional)</Label><Input id="e-sc" type="email" placeholder="z. B. die eigene Adresse, als Beleg im Postfach" value={e.smtpBcc} onChange={(x) => setE({ ...e, smtpBcc: x.target.value })} /></div>
                 <div className="flex items-center gap-3">
                   <Button variant="outline" size="sm" disabled={geaendert || laeuft} onClick={testen} data-knopf="smtp-test">Testmail an Absender</Button>
-                  <p className="text-xs text-muted-foreground">Erst speichern, dann testen. Das Passwort wird verschlüsselt im Windows-Konto abgelegt. Empfänger stehen immer in BCC.</p>
+                  <p className="text-xs text-muted-foreground">Erst speichern, dann testen. Das Passwort wird verschlüsselt im Windows-Konto abgelegt. Jeder Mandant bekommt eine eigene Mail (Adressen im Feld An).</p>
                 </div>
               </div>
             )}
