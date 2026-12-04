@@ -6,21 +6,24 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
 import { Kopf } from "@/App";
 import { FELD, FELD_ERKLAERUNG, FELDER, kh, type Einstellungen as E, type Status } from "@/lib/kh";
+import { GROESSEN, grundstil, lokaleSchriften, stapel } from "@/lib/text";
 
-export function Einstellungen({ status, gespeichert, pruefen }: { status: Status | null; gespeichert: () => Promise<void>; pruefen: () => Promise<void> }) {
+export function Einstellungen({ status, gespeichert, pruefen, zuSignaturen }: {
+  status: Status | null; gespeichert: () => Promise<void>; pruefen: () => Promise<void>; zuSignaturen: () => void;
+}) {
   const [e, setE] = useState<E | null>(status?.einstellungen ?? null);
   const [laeuft, setLaeuft] = useState(false);
   useEffect(() => { if (status && !e) setE(status.einstellungen); }, [status, e]);
   if (!e || !status) return null;
 
-  const geaendert = JSON.stringify(e) !== JSON.stringify(status.einstellungen);
+  // Signaturen ändern sich auf ihrer eigenen Seite; hier zählt der Stand von dort.
+  const geaendert = JSON.stringify({ ...e, signatur: "", signaturStandard: "" }) !== JSON.stringify({ ...status.einstellungen, signatur: "", signaturStandard: "" });
   const sichern = async () => {
     setLaeuft(true);
     try {
-      setE(await kh().speichereEinstellungen(e));
+      setE(await kh().speichereEinstellungen({ ...e, signatur: status.einstellungen.signatur, signaturStandard: status.einstellungen.signaturStandard }));
       await gespeichert();
       toast.success("Einstellungen gespeichert");
     } catch (f) { toast.error("Nicht gespeichert", { description: String(f) }); }
@@ -81,8 +84,25 @@ export function Einstellungen({ status, gespeichert, pruefen }: { status: Status
               </Select>
             </div>
             <div className="grid gap-1.5">
-              <Label htmlFor="e-sig">Signatur für <span className="kennung">{"{{Signatur}}"}</span></Label>
-              <Textarea id="e-sig" rows={4} value={e.signatur} onChange={(x) => setE({ ...e, signatur: x.target.value })} />
+              <Label htmlFor="e-schrift">Schrift der Mails</Label>
+              <div className="flex gap-2">
+                <Select value={e.schrift} onValueChange={(v) => setE({ ...e, schrift: v })}>
+                  <SelectTrigger id="e-schrift" className="w-56" data-feld="schrift"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {[...new Set([e.schrift, ...lokaleSchriften()])].map((s) => <SelectItem key={s} value={s}><span style={{ fontFamily: stapel(s) }}>{s}</span></SelectItem>)}
+                  </SelectContent>
+                </Select>
+                <Select value={e.groesse} onValueChange={(v) => setE({ ...e, groesse: v })}>
+                  <SelectTrigger className="zahl w-28" aria-label="Schriftgröße in Punkt" data-feld="groesse"><SelectValue /></SelectTrigger>
+                  <SelectContent>{[...new Set([e.groesse, ...GROESSEN.map(String)])].sort((a, b) => Number(a) - Number(b)).map((g) => <SelectItem key={g} value={g} className="zahl">{g.replace(".", ",")} pt</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+              <p className="papier rounded-md border px-3 py-2" style={grundstil(e.schrift, e.groesse)}>Sehr geehrte Frau Muster, anbei erhalten Sie Ihre Unterlagen.</p>
+              <p className="text-xs text-muted-foreground">Gilt für allen Text ohne eigene Schrift. Zur Wahl stehen nur Schriften, die auf diesem PC installiert sind; die Mail nennt nur den Namen, lädt nichts nach. Einzelne Stellen formatieren Sie direkt im Text.</p>
+            </div>
+            <div className="flex items-center gap-3 rounded-lg border px-4 py-3 text-sm">
+              <span className="flex-1">Signaturen für <span className="kennung">{"{{Signatur}}"}</span>: allgemeine der Kanzlei und eigene.</span>
+              <Button variant="outline" size="sm" onClick={zuSignaturen}>Signaturen bearbeiten</Button>
             </div>
           </Abschnitt>
 

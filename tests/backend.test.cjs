@@ -121,3 +121,33 @@ test("Protokoll und Einstellungen", () => {
   assert.equal(ab.einstellungen().demo, true);
   assert.equal(ab.vorlagen().length, 2);
 });
+
+test(".eml mit formatiertem Text (HTML) und Anhang", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kh-"));
+  const a = path.join(dir, "a.pdf");
+  fs.writeFileSync(a, "%PDF-1.4");
+  const html = '<!DOCTYPE html><html><body style="font-family: Arial; font-size: 11pt;"><div><b>Grüße</b></div></body></html>';
+  const ohne = baueEml({ an: "x@example.com", betreff: "B", text: "Grüße", html });
+  assert.match(ohne, /Content-Type: multipart\/alternative; boundary="(KH_\w+)"\r\n\r\n--\1\r\nContent-Type: text\/plain; charset=utf-8/);
+  assert.ok(ohne.includes("Content-Type: text/html; charset=utf-8") && ohne.includes(Buffer.from(html, "utf8").toString("base64").slice(0, 60)));
+  const mit = baueEml({ an: "x@example.com", betreff: "B", text: "Grüße", html }, [a]);
+  assert.ok(mit.indexOf("multipart/mixed") < mit.indexOf("multipart/alternative") && mit.indexOf("multipart/alternative") < mit.indexOf("application/pdf"));
+  // ohne html bleibt es reiner Text wie bisher
+  assert.doesNotMatch(baueEml({ an: "x@example.com", betreff: "B", text: "T" }), /text\/html|alternative/);
+});
+
+test("Signaturen und Schrift in der Ablage", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kh-"));
+  const ab = oeffneAblage(dir);
+  assert.deepEqual(ab.signaturen(), []);
+  const s = ab.speichereSignaturen([{ id: "s1", name: "  Timo  ", html: "<div>Timo</div>" }, { id: "s2", name: "", html: "x", mitKanzlei: false }]);
+  assert.deepEqual(s.map((x) => [x.name, x.mitKanzlei]), [["Timo", true], ["Signatur", false]]);
+  assert.equal(ab.signaturen().length, 2);
+  assert.throws(() => ab.speichereSignaturen([{ id: "s", name: "n", html: "x".repeat(600000) }]));
+  const e = ab.speichereEinstellungen({ schrift: 'Arial"; color:red', groesse: "10,5", signaturStandard: "s1", signatur: "<div>Kanzlei</div>" });
+  assert.deepEqual([e.schrift, e.groesse, e.signaturStandard, e.signatur], ["Arial color:red", "10.5", "s1", "<div>Kanzlei</div>"]);
+  assert.equal(ab.speichereEinstellungen({ groesse: "200", schrift: "" }).groesse, "11");
+  assert.equal(ab.einstellungen().schrift, "Calibri");
+  const v = ab.speichereVorlagen([{ id: "v", name: "V", betreff: "B", text: "T", html: "<b>T</b>" }]);
+  assert.equal(v[0].html, "<b>T</b>");
+});

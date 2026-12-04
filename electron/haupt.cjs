@@ -5,6 +5,7 @@
  * - Nur eine Instanz.
  * - Nichts geht hinaus: Das Fenster darf nur die App selbst laden; der einzige Netzweg
  *   ist die eingestellte DATEVconnect-Adresse, und die fragt nur der Hauptprozess ab.
+ *   Auch Schriften (nur installierte) und das Rechtschreib-Wörterbuch (liegt bei) kommen nicht aus dem Netz.
  */
 const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, net, protocol, session, shell } = require("electron");
 const path = require("node:path");
@@ -71,8 +72,26 @@ function oeffneFenster() {
 
 app.on("second-instance", () => { if (fenster) { if (fenster.isMinimized()) fenster.restore(); fenster.focus(); } });
 
+/**
+ * Rechtschreibprüfung ohne Netz: Electron lädt das deutsche Wörterbuch sonst bei Google (gvt1.com) –
+ * an der Sperre unten vorbei, weil der Hauptprozess selbst lädt. Deshalb liegt es der App bei und wird
+ * vor dem ersten Fenster in den Datenordner gelegt; die Nachlade-Adresse zeigt ins Leere der App.
+ */
+const WOERTERBUCH = "de-DE-3-0.bdic";
+function woerterbuchBereitstellen() {
+  const ziel = path.join(app.getPath("userData"), "Dictionaries", WOERTERBUCH);
+  try {
+    if (!fs.existsSync(ziel)) {
+      fs.mkdirSync(path.dirname(ziel), { recursive: true });
+      fs.writeFileSync(ziel, fs.readFileSync(path.join(__dirname, "woerterbuch", WOERTERBUCH)));   // lesen + schreiben klappt auch aus app.asar
+    }
+  } catch { /* ohne Wörterbuch keine Rechtschreibprüfung, aber auch kein Download */ }
+  session.defaultSession.setSpellCheckerDictionaryDownloadURL(URSPRUNG + "woerterbuch-nicht-laden/");
+}
+
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
+  woerterbuchBereitstellen();
   protocol.handle("app", (req) => {
     const rel = decodeURIComponent(new URL(req.url).pathname).replace(/^\/+/, "") || "index.html";
     const datei = path.normalize(path.join(WURZEL, rel));
@@ -131,6 +150,8 @@ ipcMain.handle("einstellungen:speichern", (_e, neu) => {
 
 ipcMain.handle("vorlagen", () => ablage.vorlagen());
 ipcMain.handle("vorlagen:speichern", (_e, liste) => ablage.speichereVorlagen(liste));
+ipcMain.handle("signaturen", () => ablage.signaturen());
+ipcMain.handle("signaturen:speichern", (_e, liste) => ablage.speichereSignaturen(liste));
 ipcMain.handle("protokoll", () => ablage.protokoll());
 
 ipcMain.handle("dateien:waehlen", async () => {

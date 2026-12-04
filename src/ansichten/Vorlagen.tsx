@@ -7,25 +7,29 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
+import { Texteditor, type TexteditorGriff } from "@/components/Texteditor";
 import { Kopf } from "@/App";
 import { Platzhalter } from "@/ansichten/Serienmail";
-import type { Vorlage } from "@/lib/kh";
+import type { Status, Vorlage } from "@/lib/kh";
+import { bereinigen, htmlZuText } from "@/lib/text";
 import { cn } from "@/lib/utils";
 
-export function Vorlagen({ vorlagen, speichern }: { vorlagen: Vorlage[]; speichern: (v: Vorlage[]) => Promise<boolean> }) {
+const LEER: Vorlage = { id: "", name: "", betreff: "", text: "", html: "" };
+
+export function Vorlagen({ vorlagen, speichern, status }: { vorlagen: Vorlage[]; speichern: (v: Vorlage[]) => Promise<boolean>; status: Status | null }) {
   const [id, setId] = useState<string | null>(vorlagen[0]?.id ?? null);
-  const [form, setForm] = useState<Vorlage>({ id: "", name: "", betreff: "", text: "" });
-  const textRef = useRef<HTMLTextAreaElement>(null);
+  const [form, setForm] = useState<Vorlage>(LEER);
+  const textRef = useRef<TexteditorGriff>(null);
   const aktuell = vorlagen.find((v) => v.id === id) ?? null;
   const neu = id === null;
-  const geaendert = neu ? !!(form.name || form.betreff || form.text) : !!aktuell && (aktuell.name !== form.name || aktuell.betreff !== form.betreff || aktuell.text !== form.text);
+  const geaendert = neu ? !!(form.name || form.betreff || htmlZuText(form.html).trim()) : !!aktuell && (aktuell.name !== form.name || aktuell.betreff !== form.betreff || aktuell.html !== form.html);
 
   useEffect(() => { if (aktuell) setForm(aktuell); }, [aktuell]);
 
   const sichern = async () => {
     if (!form.name.trim()) { toast.error("Bitte einen Namen eingeben"); return; }
-    const eintrag = { ...form, name: form.name.trim(), id: neu ? `v${Date.now()}` : form.id };
+    const html = bereinigen(form.html);
+    const eintrag = { ...form, name: form.name.trim(), id: neu ? `v${Date.now()}` : form.id, html, text: htmlZuText(html) };
     const liste = neu ? [...vorlagen, eintrag] : vorlagen.map((v) => (v.id === eintrag.id ? eintrag : v));
     if (await speichern(liste)) { setId(eintrag.id); toast.success("Vorlage gespeichert"); }
   };
@@ -34,13 +38,8 @@ export function Vorlagen({ vorlagen, speichern }: { vorlagen: Vorlage[]; speiche
     const liste = vorlagen.filter((v) => v.id !== aktuell.id);
     if (await speichern(liste)) { setId(liste[0]?.id ?? null); toast.success(`„${aktuell.name}“ gelöscht`); }
   };
-  const neueVorlage = (vorgabe?: Vorlage) => { setId(null); setForm(vorgabe ?? { id: "", name: "", betreff: "", text: "" }); };
-  const einfuegen = (p: string) => {
-    const t = textRef.current; if (!t) return;
-    const ins = `{{${p}}}`, a = t.selectionStart ?? t.value.length, b = t.selectionEnd ?? a;
-    setForm((f) => ({ ...f, text: f.text.slice(0, a) + ins + f.text.slice(b) }));
-    requestAnimationFrame(() => { t.focus(); t.selectionStart = t.selectionEnd = a + ins.length; });
-  };
+  const neueVorlage = (vorgabe?: Vorlage) => { setId(null); setForm(vorgabe ?? LEER); };
+  const einfuegen = (p: string) => textRef.current?.einfuegen(`{{${p}}}`);
 
   return (
     <div className="flex h-svh flex-col">
@@ -69,7 +68,8 @@ export function Vorlagen({ vorlagen, speichern }: { vorlagen: Vorlage[]; speiche
             <div className="grid gap-1.5"><Label htmlFor="v-betreff">Betreff</Label>
               <Input id="v-betreff" value={form.betreff} onChange={(e) => setForm({ ...form, betreff: e.target.value })} /></div>
             <div className="grid gap-1.5"><Label htmlFor="v-text">Text</Label>
-              <Textarea id="v-text" ref={textRef} rows={16} value={form.text} onChange={(e) => setForm({ ...form, text: e.target.value })} className="min-h-80 text-base leading-relaxed" />
+              <Texteditor id="v-text" ref={textRef} wert={form.html} aendern={(html) => setForm((f) => ({ ...f, html }))}
+                schrift={status?.einstellungen.schrift ?? "Calibri"} groesse={Number(status?.einstellungen.groesse ?? 11)} />
               <Platzhalter einfuegen={einfuegen} />
               <p className="text-xs text-muted-foreground">{"{{FehlendeAngaben}}"} listet die Lücken aus der Stammdaten-Prüfung. Mandanten ohne Lücken bekommen eine solche Vorlage nicht.</p>
             </div>

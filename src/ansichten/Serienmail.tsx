@@ -11,34 +11,42 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Textarea } from "@/components/ui/textarea";
+import { Texteditor, type TexteditorGriff } from "@/components/Texteditor";
 import { Kopf, type Entwurf } from "@/App";
 import {
-  adressenFuer, braucheLuecken, fuellen, groesse, gueltigeMails, hatMailLuecken, kannMail, kh, nrAusName, offenePlatzhalter, PLATZHALTER, ZIEL_TEXT,
-  type Datei, type Gruppe, type Mandant, type MailErgebnis, type Status, type Vorlage, type Ziel,
+  adressenFuer, braucheLuecken, fuellen, groesse, gueltigeMails, hatMailLuecken, KANZLEI, kannMail, KEINE, kh, nrAusName, offenePlatzhalter, PLATZHALTER, signaturHtml, ZIEL_TEXT,
+  type Datei, type Gruppe, type Mandant, type MailErgebnis, type Signatur, type Status, type Vorlage, type Ziel,
 } from "@/lib/kh";
+import { bereinigen, grundstil, htmlZuText, mailHtml } from "@/lib/text";
 import { cn } from "@/lib/utils";
 
 interface Props {
-  mandanten: Mandant[]; auswahl: Set<number>; setAuswahl: (s: Set<number>) => void; vorlagen: Vorlage[]; status: Status | null; gruppen: Gruppe[];
+  mandanten: Mandant[]; auswahl: Set<number>; setAuswahl: (s: Set<number>) => void; vorlagen: Vorlage[]; signaturen: Signatur[]; status: Status | null; gruppen: Gruppe[];
   entwurf: Entwurf; setEntwurf: (f: (e: Entwurf) => Entwurf) => void; zuMandanten: () => void; nachVersand: () => Promise<void>;
 }
 
-export function Serienmail({ mandanten, auswahl, setAuswahl, vorlagen, status, gruppen, entwurf, setEntwurf, zuMandanten, nachVersand }: Props) {
+export function Serienmail({ mandanten, auswahl, setAuswahl, vorlagen, signaturen, status, gruppen, entwurf, setEntwurf, zuMandanten, nachVersand }: Props) {
   const [blick, setBlick] = useState(0);
   const [laeuft, setLaeuft] = useState(false);
   const [bestaetigen, setBestaetigen] = useState(false);
   const [fehlschlaege, setFehlschlaege] = useState<MailErgebnis[]>([]);
-  const textRef = useRef<HTMLTextAreaElement>(null);
+  const textRef = useRef<TexteditorGriff>(null);
   const betreffRef = useRef<HTMLInputElement>(null);
   const zuletzt = useRef<"betreff" | "text">("text");
 
-  const signatur = status?.einstellungen.signatur ?? "";
+  const einst = status?.einstellungen;
+  const schrift = einst?.schrift ?? "Calibri", pt = Number(einst?.groesse ?? 11);
+  const signaturId = entwurf.signaturId ?? einst?.signaturStandard ?? KANZLEI;
+  const signatur = useMemo(() => signaturHtml(signaturId, signaturen, einst?.signatur ?? ""), [signaturId, signaturen, einst?.signatur]);
+  const inhalt = useMemo(() => bereinigen(entwurf.html), [entwurf.html]);
+  const ohneSignatur = signaturId !== KEINE && !/\{\{Signatur\}\}/.test(entwurf.html);
+  /** Formatierter Text je Mandant (Platzhalter ersetzt). */
+  const fuerMandant = (m: Mandant) => fuellen(inhalt, m, signatur, true);
   const alsEml = !status || status.einstellungen.versand === "eml" || status.einstellungen.demo;
   const setze = (teil: Partial<Entwurf>) => setEntwurf((e) => ({ ...e, ...teil }));
 
   const empfaenger = useMemo(() => {
-    const brauchtLuecken = braucheLuecken(entwurf.betreff + entwurf.text);
+    const brauchtLuecken = braucheLuecken(entwurf.betreff + entwurf.html);
     return mandanten.filter((m) => auswahl.has(m.nummer)).map((m) => ({
       m, an: adressenFuer(m, entwurf.ziel, entwurf.wahl[m.nummer]),
     })).map(({ m, an }) => ({
@@ -60,15 +68,16 @@ export function Serienmail({ mandanten, auswahl, setAuswahl, vorlagen, status, g
 
   const waehleVorlage = (id: string) => {
     const t = vorlagen.find((x) => x.id === id);
-    if (t) setze({ vorlageId: t.id, betreff: t.betreff, text: t.text });
+    if (t) setze({ vorlageId: t.id, betreff: t.betreff, html: t.html });
   };
 
   const einfuegen = (p: string) => {
-    const ziel = zuletzt.current === "betreff" ? betreffRef.current : textRef.current;
+    const ins = `{{${p}}}`;
+    if (zuletzt.current === "text") { textRef.current?.einfuegen(ins); return; }
+    const ziel = betreffRef.current;
     if (!ziel) return;
-    const ins = `{{${p}}}`, a = ziel.selectionStart ?? ziel.value.length, b = ziel.selectionEnd ?? a;
-    const neu = ziel.value.slice(0, a) + ins + ziel.value.slice(b);
-    setze(zuletzt.current === "betreff" ? { betreff: neu } : { text: neu });
+    const a = ziel.selectionStart ?? ziel.value.length, b = ziel.selectionEnd ?? a;
+    setze({ betreff: ziel.value.slice(0, a) + ins + ziel.value.slice(b) });
     requestAnimationFrame(() => { ziel.focus(); ziel.selectionStart = ziel.selectionEnd = a + ins.length; });
   };
 
@@ -96,8 +105,11 @@ export function Serienmail({ mandanten, auswahl, setAuswahl, vorlagen, status, g
       const vorlage = vorlagen.find((x) => x.id === entwurf.vorlageId);
       const { versand, ergebnisse } = await kh().mails({
         modus, vorlage: vorlage?.name ?? "(frei)",
-        mails: gehen.map(({ m, an }) => ({ nummer: m.nummer, name: m.name, an, betreff: fuellen(entwurf.betreff, m, signatur),
-          text: fuellen(entwurf.text, m, signatur), anhaenge: anhaengeFuer(m).map((d) => d.pfad) })),
+        mails: gehen.map(({ m, an }) => {
+          const html = fuerMandant(m);
+          return { nummer: m.nummer, name: m.name, an, betreff: fuellen(entwurf.betreff, m, signatur),
+            text: htmlZuText(html), html: mailHtml(html, schrift, pt), anhaenge: anhaengeFuer(m).map((d) => d.pfad) };
+        }),
       });
       const ok = ergebnisse.filter((e) => e.ok).length;
       const fehl = ergebnisse.filter((e) => !e.ok);
@@ -137,12 +149,25 @@ export function Serienmail({ mandanten, auswahl, setAuswahl, vorlagen, status, g
         {/* Links: Nachricht und Anhänge */}
         <section className="min-h-0 overflow-auto border-r px-8 py-6">
           <div className="grid max-w-3xl gap-5">
-            <div className="grid gap-1.5">
-              <Label htmlFor="vorlage">Vorlage</Label>
-              <Select value={entwurf.vorlageId ?? undefined} onValueChange={waehleVorlage}>
-                <SelectTrigger id="vorlage" className="w-full max-w-md"><SelectValue placeholder="Vorlage wählen" /></SelectTrigger>
-                <SelectContent>{vorlagen.map((t) => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}</SelectContent>
-              </Select>
+            <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-4">
+              <div className="grid gap-1.5">
+                <Label htmlFor="vorlage">Vorlage</Label>
+                <Select value={entwurf.vorlageId ?? undefined} onValueChange={waehleVorlage}>
+                  <SelectTrigger id="vorlage" className="w-full"><SelectValue placeholder="Vorlage wählen" /></SelectTrigger>
+                  <SelectContent>{vorlagen.map((t) => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+              <div className="grid gap-1.5">
+                <Label htmlFor="signatur">Signatur</Label>
+                <Select value={signaturen.some((x) => x.id === signaturId) || signaturId === KEINE ? signaturId : KANZLEI} onValueChange={(v) => setze({ signaturId: v })}>
+                  <SelectTrigger id="signatur" className="w-full" data-feld="signatur"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={KANZLEI} data-signatur="kanzlei">Kanzlei (allgemein)</SelectItem>
+                    {signaturen.map((x) => <SelectItem key={x.id} value={x.id} data-signatur={x.name}>{x.name}{x.mitKanzlei ? " + Kanzlei" : ""}</SelectItem>)}
+                    <SelectItem value={KEINE} data-signatur="keine">Keine Signatur</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
             <div className="grid gap-1.5">
               <Label htmlFor="betreff">Betreff</Label>
@@ -153,9 +178,10 @@ export function Serienmail({ mandanten, auswahl, setAuswahl, vorlagen, status, g
                 <Label htmlFor="text">Text</Label>
                 <span className="text-xs text-muted-foreground">Änderungen gelten nur für diesen Versand</span>
               </div>
-              <Textarea id="text" ref={textRef} value={entwurf.text} rows={15} onFocus={() => (zuletzt.current = "text")}
-                onChange={(e) => setze({ text: e.target.value })} className="min-h-72 text-base leading-relaxed" />
+              <Texteditor id="text" ref={textRef} wert={entwurf.html} aendern={(html) => setze({ html })} onFocus={() => (zuletzt.current = "text")}
+                schrift={schrift} groesse={pt} aria-label="Text der Mail" />
               <Platzhalter einfuegen={einfuegen} />
+              {ohneSignatur && <p className="text-xs text-warn" data-hinweis="ohne-signatur">Im Text fehlt {"{{Signatur}}"} – die gewählte Signatur wird nicht eingefügt.</p>}
             </div>
 
             <div className="grid gap-3 pt-2">
@@ -218,7 +244,7 @@ export function Serienmail({ mandanten, auswahl, setAuswahl, vorlagen, status, g
           </div>
           <div className="flex-none rounded-lg border bg-background" data-vorschau>
             {v ? (() => {
-              const betreff = fuellen(entwurf.betreff, v, signatur), text = fuellen(entwurf.text, v, signatur), anh = anhaengeFuer(v);
+              const betreff = fuellen(entwurf.betreff, v, signatur), html = fuerMandant(v), anh = anhaengeFuer(v);
               return (
                 <>
                   <dl className="grid grid-cols-[4.5rem_1fr] gap-x-3 gap-y-1 border-b px-4 py-3 text-sm">
@@ -226,8 +252,8 @@ export function Serienmail({ mandanten, auswahl, setAuswahl, vorlagen, status, g
                     <dt className="text-muted-foreground">Betreff</dt><dd className="font-medium">{betreff}</dd>
                     {anh.length > 0 && <><dt className="text-muted-foreground">Anhänge</dt><dd className="text-xs">{anh.map((d) => d.name).join(", ")}</dd></>}
                   </dl>
-                  <div className="lesetext px-4 py-4" lang="de">{text}</div>
-                  {offenePlatzhalter(betreff + text) && <p className="border-t px-4 py-2 text-xs font-medium text-warn">Unbekannter Platzhalter – bitte prüfen.</p>}
+                  <div className="papier mailtext rounded-b-lg px-4 py-4" lang="de" style={grundstil(schrift, pt)} dangerouslySetInnerHTML={{ __html: html }} />
+                  {offenePlatzhalter(betreff + htmlZuText(html)) && <p className="border-t px-4 py-2 text-xs font-medium text-warn">Unbekannter Platzhalter – bitte prüfen.</p>}
                 </>
               );
             })() : <p className="p-4 text-sm text-muted-foreground">Kein Empfänger, für den eine Mail erstellt wird.</p>}

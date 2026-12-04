@@ -16,12 +16,22 @@ const b64 = (s) => Buffer.from(s, "utf8").toString("base64");
 const zeilen76 = (s) => s.replace(/(.{76})/g, "$1\r\n");
 const crlf = (s) => String(s ?? "").replace(/\r?\n/g, "\r\n");
 
-/** .eml mit X-Unsent: 1 — Outlook öffnet die Datei als Entwurf mit Senden-Knopf. */
+const grenze = () => "KH_" + Math.random().toString(16).slice(2) + Date.now().toString(16);
+const teil = (typ, inhalt) => `Content-Type: ${typ}; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${zeilen76(b64(crlf(inhalt)))}\r\n`;
+
+/**
+ * .eml mit X-Unsent: 1 — Outlook öffnet die Datei als Entwurf mit Senden-Knopf.
+ * Mit m.html: multipart/alternative (Klartext + formatiert), Mailprogramme zeigen das HTML.
+ */
 function baueEml(m, anhaenge = []) {
   const kopf = `X-Unsent: 1\r\nTo: ${[].concat(m.an).join(", ")}\r\nSubject: =?utf-8?B?${b64(m.betreff)}?=\r\nMIME-Version: 1.0\r\n`;
-  const text = `Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${zeilen76(b64(crlf(m.text)))}\r\n`;
+  let text = teil("text/plain", m.text);
+  if (m.html) {
+    const a = grenze();
+    text = `Content-Type: multipart/alternative; boundary="${a}"\r\n\r\n--${a}\r\n${text}--${a}\r\n${teil("text/html", m.html)}--${a}--\r\n`;
+  }
   if (!anhaenge.length) return kopf + text;
-  const g = "KH_" + Math.random().toString(16).slice(2) + Date.now().toString(16);
+  const g = grenze();
   let eml = `${kopf}Content-Type: multipart/mixed; boundary="${g}"\r\n\r\n--${g}\r\n${text}`;
   for (const p of anhaenge) {
     const name = `=?utf-8?B?${b64(path.basename(p))}?=`;
@@ -54,7 +64,8 @@ try { $ol = New-Object -ComObject Outlook.Application } catch {
 foreach ($x in $auftrag.mails) {
   try {
     $i = $ol.CreateItem(0)
-    $i.To = (@($x.an) -join '; ');$i.Subject = $x.betreff; $i.Body = $x.text; $i.Categories = 'Kanzlei-Helfer'
+    $i.To = (@($x.an) -join '; ');$i.Subject = $x.betreff; $i.Categories = 'Kanzlei-Helfer'
+    if ($x.html) { $i.HTMLBody = $x.html } else { $i.Body = $x.text }
     foreach ($p in @($x.anhaenge)) { if ($p) { [void]$i.Attachments.Add([string]$p) } }
     if ($auftrag.modus -eq 'senden') { $i.Send() } else { $i.Save() }
     $erg += @{ nummer = $x.nummer; ok = $true; info = '' }

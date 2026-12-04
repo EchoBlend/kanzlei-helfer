@@ -10,12 +10,22 @@ const { FELDER } = require("./pruefung.cjs");
 const STANDARD = {
   datevconnect: "http://localhost:58454/datev/api/master-data/v1",
   versand: "outlook", // "outlook" | "eml"
-  signatur: "Ihr Team der Steuerkanzlei",
+  signatur: "Ihr Team der Steuerkanzlei", // allgemeine Kanzlei-Signatur, HTML (bis 1.2 Klartext)
+  signaturStandard: "kanzlei", // "kanzlei" | "keine" | id einer eigenen Signatur
+  schrift: "Calibri", // Grundschrift der Mails
+  groesse: "11", // in pt
   nurAktive: true,
   demo: false,
   design: "system", // "system" | "hell" | "dunkel"
   regeln: {}, // Prüfregel → false heißt abgeschaltet; fehlt = an
 };
+/** Formatierter Text (Vorlage, Signatur): Obergrenze gegen versehentlich eingefügte Riesen-Inhalte. */
+const MAX_HTML = 500000;
+function kuerze(html) {
+  const t = String(html ?? "");
+  if (t.length > MAX_HTML) throw new Error("Text zu lang (max. 500.000 Zeichen)");
+  return t;
+}
 const SPALTEN = ["Zeit", "Modus", "Vorlage", "Mandantennr", "Mandant", "An", "Betreff", "Ergebnis", "Anhaenge"];
 
 function csvZeile(werte) {
@@ -70,6 +80,11 @@ function oeffneAblage(ordner) {
       }
       if (!["outlook", "eml"].includes(e.versand)) e.versand = STANDARD.versand;
       if (!["system", "hell", "dunkel"].includes(e.design)) e.design = STANDARD.design;
+      e.schrift = e.schrift.replace(/[;"<>{}\\]/g, "").trim().slice(0, 60) || STANDARD.schrift;
+      const pt = Number(String(e.groesse).replace(",", "."));
+      e.groesse = pt >= 6 && pt <= 72 ? String(pt) : STANDARD.groesse;
+      e.signatur = kuerze(e.signatur);
+      e.signaturStandard = e.signaturStandard.slice(0, 40) || STANDARD.signaturStandard;
       schreibJson("einstellungen.json", e);
       return e;
     },
@@ -80,8 +95,22 @@ function oeffneAblage(ordner) {
     },
     speichereVorlagen(liste) {
       if (!Array.isArray(liste)) throw new Error("Vorlagen: Liste erwartet");
-      const sauber = liste.map((v) => ({ id: String(v.id), name: String(v.name), betreff: String(v.betreff ?? ""), text: String(v.text ?? "") }));
+      const sauber = liste.map((v) => ({ id: String(v.id), name: String(v.name), betreff: String(v.betreff ?? ""), text: String(v.text ?? ""), html: kuerze(v.html) }));
       schreibJson("vorlagen.json", sauber);
+      return sauber;
+    },
+
+    /** Eigene Signaturen (neben der allgemeinen der Kanzlei in den Einstellungen). */
+    signaturen() {
+      const s = liesJson("signaturen.json", []);
+      return Array.isArray(s) ? s : [];
+    },
+    speichereSignaturen(liste) {
+      if (!Array.isArray(liste)) throw new Error("Signaturen: Liste erwartet");
+      const sauber = liste.map((s) => ({
+        id: String(s.id).slice(0, 40), name: String(s.name ?? "").trim().slice(0, 80) || "Signatur", html: kuerze(s.html), mitKanzlei: s.mitKanzlei !== false,
+      }));
+      schreibJson("signaturen.json", sauber);
       return sauber;
     },
 

@@ -1,4 +1,5 @@
 // Typen und Hilfen für die Oberfläche. Die Daten kommen über window.kh (electron/vorlade.cjs).
+import { alsHtml, bereinigen, esc, htmlZuText, textZuHtml } from "@/lib/text";
 
 export type Feld = "email" | "telefon" | "anschrift" | "briefanrede" | "geburtsdatum" | "steuernummer" | "finanzamt"
   | "steuerid" | "iban" | "ustid" | "rechtsform" | "register" | "zustaendig";
@@ -23,14 +24,20 @@ export interface Mandant {
   luecken: Feld[]; fehlerhaft: Feld[]; abruffehler: string | null;
 }
 export interface Einstellungen {
+  /** signatur = allgemeine Signatur der Kanzlei (HTML; bis 1.2 Klartext). */
   datevconnect: string; versand: "outlook" | "eml"; signatur: string; nurAktive: boolean; demo: boolean;
   design: "system" | "hell" | "dunkel"; regeln: Partial<Record<Feld, boolean>>;
+  /** Grundschrift der Mails; signaturStandard = "kanzlei", "keine" oder die id einer eigenen Signatur. */
+  schrift: string; groesse: string; signaturStandard: string;
 }
 export interface Status {
   datev: boolean; meldung: string | null; einstellungen: Einstellungen; version: string; daten: string; ausgang: string;
   mica: boolean; auftragswesen: boolean | null; hinweise: string[];
 }
-export interface Vorlage { id: string; name: string; betreff: string; text: string }
+/** html = formatierter Text; text = derselbe Inhalt als Klartext (Rückfall, ältere Fassungen). */
+export interface Vorlage { id: string; name: string; betreff: string; text: string; html: string }
+/** Eigene Signatur eines Mitarbeiters; mitKanzlei hängt die allgemeine Kanzlei-Signatur darunter. */
+export interface Signatur { id: string; name: string; html: string; mitKanzlei: boolean }
 export interface Gruppe { id: string; name: string; mitglieder: number[] }
 export interface Ansicht { spalten?: string[]; gruppe?: string | null; filterzeile?: boolean; sort?: { id: string; ab: boolean } }
 export interface Protokollzeile { Zeit: string; Modus: string; Vorlage: string; Mandantennr: string; Mandant: string; An: string; Betreff: string; Ergebnis: string; Anhaenge: string }
@@ -45,6 +52,8 @@ interface Kh {
   speichereEinstellungen(e: Partial<Einstellungen>): Promise<Einstellungen>;
   vorlagen(): Promise<Vorlage[]>;
   speichereVorlagen(v: Vorlage[]): Promise<Vorlage[]>;
+  signaturen(): Promise<Signatur[]>;
+  speichereSignaturen(s: Signatur[]): Promise<Signatur[]>;
   gruppen(): Promise<Gruppe[]>;
   speichereGruppen(g: Gruppe[]): Promise<Gruppe[]>;
   ansicht(): Promise<Ansicht>;
@@ -52,7 +61,7 @@ interface Kh {
   protokoll(): Promise<Protokollzeile[]>;
   waehleDateien(): Promise<Datei[]>;
   dateiInfo(pfade: string[]): Promise<Datei[]>;
-  mails(a: { modus: "entwurf" | "senden"; vorlage: string; mails: { nummer: number; name: string; an: string[]; betreff: string; text: string; anhaenge: string[] }[] }): Promise<{ versand: string; ergebnisse: MailErgebnis[] }>;
+  mails(a: { modus: "entwurf" | "senden"; vorlage: string; mails: { nummer: number; name: string; an: string[]; betreff: string; text: string; html: string; anhaenge: string[] }[] }): Promise<{ versand: string; ergebnisse: MailErgebnis[] }>;
   exportiere(a: { name: string; inhalt: string }): Promise<string | null>;
   oeffneOrdner(welcher: "daten" | "ausgang"): Promise<string>;
   pfadVon(f: File): string;
@@ -117,7 +126,11 @@ export const mailText = (e: Mail) => `${e.rolle}${e.eigen ? "" : " " + e.wer}${e
 
 export const PLATZHALTER = ["Anrede", "Name", "Vorname", "Nachname", "Mandantennummer", "FehlendeAngaben", "Grussformel", "Datum", "Jahr", "Vorjahr", "Signatur"] as const;
 
-export function fuellen(text: string, m: Mandant, signatur: string) {
+/**
+ * Platzhalter je Mandant ersetzen. html = true: Werte werden maskiert (Mandantendaten sind Text),
+ * Zeilen werden zu <br>, die Signatur (schon HTML) bleibt formatiert. Sonst Klartext (Betreff).
+ */
+export function fuellen(text: string, m: Mandant, signatur: string, html = false) {
   const fehlend = [
     ...m.luecken.filter((f) => !NUR_INTERN.includes(f)).map((f) => "– " + FELD_MAIL[f]),
     ...m.fehlerhaft.filter((f) => !NUR_INTERN.includes(f)).map((f) => "– " + FELD_MAIL[f] + " (bitte noch einmal prüfen)"),
@@ -126,10 +139,24 @@ export function fuellen(text: string, m: Mandant, signatur: string) {
   const w: Record<string, string> = {
     Anrede: m.anrede || "Sehr geehrte Damen und Herren,", Name: m.name, Vorname: m.vorname || "", Nachname: m.nachname || m.firma || m.name,
     Mandantennummer: String(m.nummer), FehlendeAngaben: fehlend, Grussformel: m.grussformel || "Mit freundlichen Grüßen",
-    Datum: d.toLocaleDateString("de-DE"), Jahr: String(d.getFullYear()), Vorjahr: String(d.getFullYear() - 1), Signatur: signatur,
+    Datum: d.toLocaleDateString("de-DE"), Jahr: String(d.getFullYear()), Vorjahr: String(d.getFullYear() - 1), Signatur: "",
   };
-  return text.replace(/\{\{(\w+)\}\}/g, (ganz, k) => (k in w ? w[k] : ganz));
+  const wert = (k: string) => (k === "Signatur" ? (html ? signatur : htmlZuText(signatur)) : html ? esc(w[k]).replace(/\n/g, "<br>") : w[k]);
+  return text.replace(/\{\{(\w+)\}\}/g, (ganz, k) => (k in w ? wert(k) : ganz));
 }
+
+export const KANZLEI = "kanzlei", KEINE = "keine";
+/** HTML der gewählten Signatur; unbekannte Wahl fällt auf die Kanzlei-Signatur zurück. */
+export function signaturHtml(id: string | null | undefined, eigene: Signatur[], kanzlei: string) {
+  if (id === KEINE) return "";
+  const k = alsHtml(kanzlei ?? "");
+  const s = eigene.find((x) => x.id === id);
+  if (!s) return k;
+  const eigen = bereinigen(s.html);
+  return s.mitKanzlei && k ? `${eigen}<div><br></div>${k}` : eigen;
+}
+/** Vorlage aus der Datei: alte Klartext-Vorlagen bekommen ihr HTML, fremdes HTML wird bereinigt. */
+export const mitHtml = (v: Vorlage): Vorlage => ({ ...v, html: v.html ? bereinigen(v.html) : textZuHtml(v.text ?? "") });
 /** Hat dieser Mandant etwas, das man ihn per Mail fragen kann? */
 export const hatMailLuecken = (m: Mandant) => m.luecken.some((f) => !NUR_INTERN.includes(f)) || m.fehlerhaft.some((f) => !NUR_INTERN.includes(f));
 export const braucheLuecken = (s: string) => /\{\{FehlendeAngaben\}\}/.test(s);

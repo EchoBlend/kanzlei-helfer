@@ -13,6 +13,7 @@ function Read-Json([string]$pfad) { ConvertFrom-Json ([IO.File]::ReadAllText($pf
 
 $Config = Read-Json (Join-Path $Root 'config.json')
 $VorlagenDatei = Join-Path $Root 'daten\vorlagen.json'
+$SignaturDatei = Join-Path $Root 'daten\signaturen.json'   # Kanzlei-Signatur + eigene, Standard
 $ProtokollDatei = Join-Path $Root 'daten\protokoll.csv'
 $AusgangOrdner = Join-Path $Root 'daten\ausgang'
 $AnhangOrdner = Join-Path $Root 'daten\anhaenge-tmp'   # hochgeladene Anhaenge, nur bis zum Versand
@@ -137,12 +138,21 @@ function Get-B64([string]$t) { [Convert]::ToBase64String($Utf8.GetBytes($t)) }
 
 function Get-Zeilen76([string]$b64) { $b64 -replace '(.{76})', "`$1`r`n" }
 
+function Get-Teil([string]$typ, [string]$inhalt) {
+    "Content-Type: $typ; charset=utf-8`r`nContent-Transfer-Encoding: base64`r`n`r`n" + (Get-Zeilen76 (Get-B64 ($inhalt -replace "`r?`n", "`r`n"))) + "`r`n"
+}
+
 function Save-Eml($m, [string[]]$anhaenge) {
     # .eml mit X-Unsent: Outlook oeffnet die Datei als fertigen Entwurf zum Senden
+    # Mit html: multipart/alternative (Klartext + formatiert)
     if (-not (Test-Path $AusgangOrdner)) { [void](New-Item -ItemType Directory $AusgangOrdner) }
     $kopf = "X-Unsent: 1`r`nTo: $($m.an)`r`nSubject: =?utf-8?B?$(Get-B64 $m.betreff)?=`r`nMIME-Version: 1.0`r`n"
-    $textTeil = "Content-Type: text/plain; charset=utf-8`r`nContent-Transfer-Encoding: base64`r`n`r`n" +
-        (Get-Zeilen76 (Get-B64 ($m.text -replace "`r?`n", "`r`n"))) + "`r`n"
+    $textTeil = Get-Teil 'text/plain' $m.text
+    if ($m.html) {
+        $alt = 'KH_' + [guid]::NewGuid().ToString('N')
+        $textTeil = "Content-Type: multipart/alternative; boundary=`"$alt`"`r`n`r`n--$alt`r`n" + $textTeil +
+            "--$alt`r`n" + (Get-Teil 'text/html' $m.html) + "--$alt--`r`n"
+    }
     if (-not $anhaenge) { $eml = $kopf + $textTeil }
     else {
         $grenze = 'KH_' + [guid]::NewGuid().ToString('N')
@@ -167,7 +177,7 @@ function Send-Outlook($m, [string]$modus, [string[]]$anhaenge) {
     $item = $script:Outlook.CreateItem(0)   # 0 = olMailItem
     $item.To = $m.an
     $item.Subject = $m.betreff
-    $item.Body = $m.text -replace "`r?`n", "`r`n"
+    if ($m.html) { $item.HTMLBody = $m.html } else { $item.Body = $m.text -replace "`r?`n", "`r`n" }
     $item.Categories = 'Kanzlei-Helfer'
     foreach ($p in $anhaenge) { [void]$item.Attachments.Add($p) }   # Outlook kopiert die Datei in die Mail
     if ($modus -eq 'senden') { $item.Send() } else { $item.Save() }   # Save = Ordner Entwuerfe
@@ -217,7 +227,9 @@ function Invoke-Route($ctx) {
             $datev = $true; $meldung = $null
             try { [void](Get-Datev '/version') } catch { $datev = $false; $meldung = Get-Meldung $_ }
             return Send-Json $ctx @{ datev = $datev; datevUrl = $Config.datevconnect; meldung = $meldung; versand = $Config.versand
-                test = [bool]$Test; signatur = $Config.signatur; ausgang = $AusgangOrdner; protokoll = $ProtokollDatei }
+                test = [bool]$Test; signatur = $Config.signatur; ausgang = $AusgangOrdner; protokoll = $ProtokollDatei
+                schrift = $(if ($Config.schrift) { [string]$Config.schrift } else { 'Calibri' })
+                groesse = $(if ($Config.groesse) { [string]$Config.groesse } else { '11' }) }
         }
         'GET /api/mandanten' {
             if (-not $script:Mandanten -or $req.QueryString['neu'] -eq '1') {
@@ -232,6 +244,20 @@ function Invoke-Route($ctx) {
         'PUT /api/vorlagen' {
             $neu = Read-Body $req
             [IO.File]::WriteAllText($VorlagenDatei, (ConvertTo-Json -InputObject @($neu) -Depth 5), $Utf8)
+            return Send-Json $ctx @{ ok = $true }
+        }
+        'GET /api/signaturen' {
+            $txt = if (Test-Path $SignaturDatei) { [IO.File]::ReadAllText($SignaturDatei, $Utf8) } else { '{}' }
+            return Send-Antwort $ctx $txt 'application/json; charset=utf-8'
+        }
+        'PUT /api/signaturen' {
+            # Rohtext speichern (nach Pruefung): ConvertTo-Json wuerde einzelne Listen-Eintraege entpacken
+            $sr = New-Object IO.StreamReader($req.InputStream, $Utf8)
+            try { $txt = $sr.ReadToEnd() } finally { $sr.Close() }
+            if ($txt.Length -gt 2MB) { return Send-Json $ctx @{ fehler = 'Signaturen zu gross' } 413 }
+            $neu = ConvertFrom-Json $txt
+            if ($null -eq $neu -or $null -eq $neu.standard) { return Send-Json $ctx @{ fehler = 'Signaturen ungueltig' } 400 }
+            [IO.File]::WriteAllText($SignaturDatei, $txt, $Utf8)
             return Send-Json $ctx @{ ok = $true }
         }
         'GET /api/protokoll' {
@@ -277,8 +303,8 @@ function Invoke-Route($ctx) {
                     [void]$ergebnis.Add(@{ nummer = $m.nummer; ok = $ok; info = $info })
                 }
             } finally {
-                # Anhaenge nach dem Versand wieder loeschen (stecken jetzt in den Mails)
-                if (Test-Path $AnhangOrdner) { Remove-Item (Join-Path $AnhangOrdner '*') -Recurse -Force -ErrorAction SilentlyContinue }
+                # Anhaenge nach dem Versand wieder loeschen (stecken jetzt in den Mails); bei Paketen erst nach dem letzten
+                if ($auftrag.ende -ne $false -and (Test-Path $AnhangOrdner)) { Remove-Item (Join-Path $AnhangOrdner '*') -Recurse -Force -ErrorAction SilentlyContinue }
             }
             return Send-Json $ctx @($ergebnis)
         }

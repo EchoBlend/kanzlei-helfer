@@ -161,11 +161,60 @@ try {
   await seite.click("[data-knopf=neue-vorlage]");
   await seite.fill("#v-name", "Test: Vollmacht anfordern");
   await seite.fill("#v-betreff", "Vollmacht für {{Name}}");
-  await seite.fill("#v-text", "{{Anrede}}\n\nbitte senden Sie uns die Vollmacht zurück.\n\n{{Grussformel}}\n{{Signatur}}");
+  await seite.click("#v-text");
+  for (const z of ["{{Anrede}}", "", "bitte senden Sie uns die Vollmacht zurück.", "", "{{Grussformel}}"]) { await seite.keyboard.type(z); await seite.keyboard.press("Enter"); }
+  await seite.click("[data-texteditor=v-text] ~ div button:has-text('Signatur')");
+  // Formatieren: „Vollmacht“ in Arial 14 pt, rot, gelb markiert
+  const markiere = (id, wort) => seite.evaluate(([id, wort]) => {
+    const w = document.createTreeWalker(document.getElementById(id), NodeFilter.SHOW_TEXT);
+    for (let n; (n = w.nextNode());) { const i = n.textContent.indexOf(wort); if (i >= 0) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + wort.length); getSelection().removeAllRanges(); getSelection().addRange(r); return; } }
+  }, [id, wort]);
+  const format = async (id, art, wert) => {
+    await markiere(id, "Vollmacht");
+    await seite.click(`[data-texteditor=${id}] [data-format=${art}]`);
+    if (wert) await seite.click(`[role=option][data-${art}="${wert}"], [data-palette] [data-farbe="${wert}"]`);
+    await seite.waitForTimeout(150);
+  };
+  await format("v-text", "schrift", "Arial");
+  await format("v-text", "groesse", "14");
+  await format("v-text", "farbwahl", "#C00000");
+  await format("v-text", "markerwahl", "#FFFF00");
+  await bild(seite, "7-vorlage-formatiert-hell.png");
   await seite.click("[data-knopf=vorlage-speichern]");
   await seite.waitForSelector("[data-vorlage='Test: Vollmacht anfordern']");
   const vl = () => JSON.parse(fs.readFileSync(path.join(daten, "vorlagen.json"), "utf8"));
   pruefe(vl().length === 3 && vl()[2].betreff === "Vollmacht für {{Name}}", "Vorlage gespeichert (mit Umlaut)");
+  const vh = vl()[2].html;
+  pruefe(/Arial/.test(vh) && /14pt/.test(vh) && /color: #C00000/i.test(vh) && /background-color/.test(vh) && !/<font/i.test(vh), "Vorlage formatiert: Schrift, Größe, Farbe, Markierung");
+  pruefe(vl()[2].text.startsWith("{{Anrede}}\n\nbitte senden Sie uns die Vollmacht zurück."), "Vorlage auch als Klartext");
+
+  // ---- 9b. Eigene Signatur + Kanzlei, formatierte Serienmail als .eml (HTML) ----
+  await seite.click("[data-ansicht=signaturen]");
+  await seite.click("[data-knopf=neue-signatur]");
+  await seite.fill("#s-name", "Test: Lohn");
+  await seite.click("#s-text");
+  await seite.keyboard.type("Timo Bergmann"); await seite.keyboard.press("Enter"); await seite.keyboard.type("Lohnbuchhaltung");
+  await seite.click("[data-knopf=signatur-speichern]");
+  await seite.waitForSelector("[data-signatur-nav='Test: Lohn']");
+  await bild(seite, "8-signaturen-hell.png");
+  const sd = JSON.parse(fs.readFileSync(path.join(daten, "signaturen.json"), "utf8"));
+  pruefe(sd.length === 1 && sd[0].mitKanzlei && sd[0].html.includes("Lohnbuchhaltung"), "eigene Signatur gespeichert");
+  await seite.click("[data-ansicht=mandanten]");
+  await seite.click('tr[data-nummer="10001"] button[role=checkbox]');
+  await seite.click("[data-knopf=anschreiben]");
+  await seite.click("#vorlage");
+  await seite.click("[role=option]:has-text('Test: Vollmacht anfordern')");
+  pruefe((await seite.textContent("[data-feld=signatur]")).includes("Test: Lohn"), "neue Signatur ist Standard in der Serienmail");
+  const vorher = new Set(fs.readdirSync(aus));
+  await seite.click("[data-knopf=erstellen]");
+  await seite.waitForSelector("text=als .eml-Datei gespeichert", { timeout: 15000 });
+  const neueEml = fs.readFileSync(path.join(aus, fs.readdirSync(aus).find((f) => !vorher.has(f))), "utf8");
+  const htmlTeil = Buffer.from(/Content-Type: text\/html; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n([A-Za-z0-9+/=\r\n]+)/.exec(neueEml)?.[1] ?? "", "base64").toString("utf8");
+  pruefe(/multipart\/alternative/.test(neueEml) && /14pt/.test(htmlTeil) && htmlTeil.includes("Timo Bergmann") && htmlTeil.includes("Ihr Team der Steuerkanzlei") && !/https?:\/\//.test(htmlTeil),
+    ".eml mit HTML: Formatierung, eigene + Kanzlei-Signatur, keine Fremd-Adressen");
+
+  await seite.click("[data-ansicht=vorlagen]");
+  await seite.click("[data-vorlage='Test: Vollmacht anfordern']");
   await seite.click("[data-knopf=vorlage-loeschen]");
   await seite.click("[role=alertdialog] button:has-text('Löschen')");
   await seite.waitForSelector("[data-vorlage='Test: Vollmacht anfordern']", { state: "detached" });
