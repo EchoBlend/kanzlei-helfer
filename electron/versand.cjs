@@ -34,17 +34,29 @@ const rfc5987 = (s) => encodeURIComponent(s).replace(/['()*!]/g, (c) => "%" + c.
 const grenze = () => "KH_" + Math.random().toString(16).slice(2) + Date.now().toString(16);
 const MAX_BILDER = 15 * 1024 * 1024;
 
+/** Ersatzschriften wie in src/lib/schrift.ts: fehlt die Schrift beim Empfänger, nimmt sein PC die nächste. */
+const STAPEL = {
+  aptos: "Aptos,Calibri,'Segoe UI',Arial,sans-serif", calibri: "Calibri,Arial,sans-serif", arial: "Arial,Helvetica,sans-serif",
+  "segoe ui": "'Segoe UI',Arial,sans-serif", verdana: "Verdana,Arial,sans-serif", tahoma: "Tahoma,Arial,sans-serif",
+  cambria: "Cambria,Georgia,serif", georgia: "Georgia,'Times New Roman',serif", "times new roman": "'Times New Roman',Times,serif",
+};
+/** Grundschrift der Mail (Einstellungen): nur ein Name, die Schrift selbst kommt vom PC des Empfängers. */
+function grundStil(grund) {
+  const name = String(grund?.schrift || "Aptos").replace(/[^\p{L}\p{N} \-]/gu, "").trim() || "Aptos";
+  const pt = Number(grund?.groesse);
+  return `font-family:${STAPEL[name.toLowerCase()] ?? `'${name}',Arial,sans-serif`};font-size:${pt >= 6 && pt <= 72 ? pt : 11}pt`;
+}
 /** Gleiche Grundschrift und Absätze wie im Editor (src/index.css .mailtext) – so sieht die Mail aus wie geschrieben. */
-const htmlDokument = (body) => '<!DOCTYPE html><html><head><meta charset="utf-8">' +
+const htmlDokument = (body, grund) => '<!DOCTYPE html><html><head><meta charset="utf-8">' +
   "<style>p{margin:0}ul,ol{margin-top:0;margin-bottom:0}a{color:#0563C1}</style></head>" +
-  `<body style="font-family:Aptos,Calibri,'Segoe UI',Arial,sans-serif;font-size:11pt;line-height:1.35;color:#000">${body}</body></html>`;
+  `<body style="${grundStil(grund)};line-height:1.35;color:#000">${body}</body></html>`;
 
 /**
  * Formatierten Text für die Mail aufbereiten: eingefügte Bilder (data:) werden eingebettete Bilder (cid),
  * Bilder mit fremder Quelle (http, Datei …) fallen weg – die Mail lädt beim Empfänger nichts nach. Ohne Skripte.
  * @returns { html, bilder: [{ cid, typ, name, daten }] }
  */
-function bereiteHtml(roh) {
+function bereiteHtml(roh, grund) {
   const bilder = [];
   let summe = 0;
   let h = String(roh ?? "").replace(/<script[\s\S]*?<\/script\s*>/gi, "").replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "");
@@ -71,14 +83,15 @@ function bereiteHtml(roh) {
       return `<p style="margin:0${stil ? ";" + stil[1] : ""}"${a.replace(/\sstyle="[^"]*"/i, "")}>`;
     })
     .replace(/(<p\b[^>]*>)<\/p>/gi, "$1<br></p>");
-  return { html: htmlDokument(h), bilder };
+  return { html: htmlDokument(h, grund), bilder };
 }
 
-/** Empfänger stehen immer in BCC (Datenschutz: Empfänger sehen einander nie).
+/** Empfänger stehen im Feld An. Jeder Mandant bekommt eine eigene Mail – fremde Mandanten sehen einander nie;
+ * mehrere Adressen desselben Mandanten (z. B. Gesellschafter, Ehepartner) stehen gemeinsam im An-Feld.
  * .eml mit X-Unsent: 1 — Outlook öffnet die Datei als neue, ungesendete Mail mit Senden-Knopf.
  * Mit m.html: Klartext + formatierte Fassung (multipart/alternative), Bilder eingebettet (multipart/related). */
 function baueEml(m, anhaenge = []) {
-  const kopf = `X-Unsent: 1\r\nBcc: ${[].concat(m.an).join(",\r\n ")}\r\nSubject: ${kopfText(m.betreff)}\r\nMIME-Version: 1.0\r\n`;
+  const kopf = `X-Unsent: 1\r\nTo: ${[].concat(m.an).join(",\r\n ")}\r\nSubject: ${kopfText(m.betreff)}\r\nMIME-Version: 1.0\r\n`;
   let text = `Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${zeilen76(b64(crlf(m.text)))}\r\n`;
   const formatiert = m.formatiert ?? (m.html ? bereiteHtml(m.html) : null);
   if (formatiert) {
@@ -130,7 +143,7 @@ try { $ol = New-Object -ComObject Outlook.Application } catch {
 foreach ($x in $auftrag.mails) {
   try {
     $i = $ol.CreateItem(0)
-    $i.BCC = (@($x.an) -join '; '); $i.Subject = $x.betreff; $i.Categories = 'Kanzlei-Helfer'
+    $i.To = (@($x.an) -join '; '); $i.Subject = $x.betreff; $i.Categories = 'Kanzlei-Helfer'
     foreach ($p in @($x.anhaenge)) { if ($p) { [void]$i.Attachments.Add([string]$p) } }
     # Eingebettete Bilder: Anhang mit Content-ID (PR_ATTACH_CONTENT_ID), versteckt (PR_ATTACHMENT_HIDDEN); das HTML zeigt auf cid:
     foreach ($b in @($x.bilder)) { if ($b) {
@@ -180,7 +193,18 @@ function viaOutlook(mails, tmpOrdner) {
   });
 }
 
-/** Direktversand über den SMTP-Server des Mail-Anbieters (kein Outlook nötig). Empfänger immer in BCC. */
+/** Eine SMTP-Mail: Empfänger des Mandanten im Feld An, die eigene Kopie („Kopie an“) als BCC. */
+const smtpNachricht = (m, smtp) => ({
+  from: smtp.name ? { name: smtp.name, address: smtp.absender } : smtp.absender,
+  to: m.an, ...(smtp.bcc ? { bcc: [smtp.bcc] } : {}), subject: m.betreff, text: crlf(m.text),
+  ...(m.formatiert ? { html: m.formatiert.html } : {}),
+  attachments: [
+    ...(m.formatiert?.bilder ?? []).map((b) => ({ filename: b.name, content: b.daten, contentType: b.typ, cid: b.cid, contentDisposition: "inline" })),
+    ...m.anhaenge.map((p) => ({ filename: path.basename(p), path: p })),
+  ],
+});
+
+/** Direktversand über den SMTP-Server des Mail-Anbieters (kein Outlook nötig). Empfänger im Feld An, je Mandant eine Mail; die eigene Kopie als BCC. */
 async function viaSmtp(mails, smtp, passwort) {
   const nodemailer = require("nodemailer");
   const transport = nodemailer.createTransport({
@@ -192,15 +216,7 @@ async function viaSmtp(mails, smtp, passwort) {
   try {
     for (const m of mails) {
       try {
-        await transport.sendMail({
-          from: smtp.name ? { name: smtp.name, address: smtp.absender } : smtp.absender,
-          bcc: [...m.an, ...(smtp.bcc ? [smtp.bcc] : [])], subject: m.betreff, text: crlf(m.text),
-          ...(m.formatiert ? { html: m.formatiert.html } : {}),
-          attachments: [
-            ...(m.formatiert?.bilder ?? []).map((b) => ({ filename: b.name, content: b.daten, contentType: b.typ, cid: b.cid, contentDisposition: "inline" })),
-            ...m.anhaenge.map((p) => ({ filename: path.basename(p), path: p })),
-          ],
-        });
+        await transport.sendMail(smtpNachricht(m, smtp));
         ergebnisse.push({ nummer: m.nummer, ok: true, info: "" });
       } catch (f) { ergebnisse.push({ nummer: m.nummer, ok: false, info: f.message }); }
     }
@@ -219,7 +235,7 @@ async function smtpTest(smtp, passwort) {
  * Erstellt alle Mails eines Auftrags. Ungültige Adressen oder fehlende Anhänge
  * scheitern einzeln, der Rest geht trotzdem.
  */
-async function erstelleMails({ modus, mails }, { versand, ausgang, tmp, smtp, passwort }) {
+async function erstelleMails({ modus, mails }, { versand, ausgang, tmp, smtp, passwort, grund }) {
   if (versand === "smtp") {
     if (modus !== "senden") throw new Error("SMTP sendet immer direkt");
     if (!smtp || !smtp.host || !smtp.absender || !passwort) throw new Error("SMTP ist nicht eingerichtet (Einstellungen → Versand)");
@@ -234,7 +250,7 @@ async function erstelleMails({ modus, mails }, { versand, ausgang, tmp, smtp, pa
       for (const a of an) if (!MAIL_RE.test(a)) throw new Error(`Ungültige Adresse: ${a}`);
       if (m.html !== undefined && typeof m.html !== "string") throw new Error("Formatierter Text ungültig");
       // Formatierte Fassung vorab aufbereiten: zu große Bilder scheitern einzeln, bevor etwas entsteht
-      bereit.push({ ...m, an, anhaenge: pruefeAnhaenge(m.anhaenge), formatiert: m.html ? bereiteHtml(m.html) : null });
+      bereit.push({ ...m, an, anhaenge: pruefeAnhaenge(m.anhaenge), formatiert: m.html ? bereiteHtml(m.html, grund) : null });
     } catch (f) { ergebnisse.set(m.nummer, { nummer: m.nummer, ok: false, info: f.message }); }
   }
   if (versand === "eml") {
@@ -256,4 +272,29 @@ async function erstelleMails({ modus, mails }, { versand, ausgang, tmp, smtp, pa
   return mails.map((m) => ({ nummer: m.nummer, ok: false, info: "Kein Ergebnis", ...ergebnisse.get(m.nummer), anhaenge: (m.anhaenge || []).map((p) => path.basename(String(p))) }));
 }
 
-module.exports = { baueEml, bereiteHtml, erstelleMails, smtpTest, MAX_ANHANG };
+/**
+ * Wohin diese Serienmail geht. Die Serienmail kann je Versand .eml oder Outlook-Entwürfe wählen (ziel);
+ * ohne Wahl gilt die Einstellung. Demodaten bleiben immer lokal (.eml), SMTP nur über die Einstellung.
+ */
+function waehleVersand(e, ziel) {
+  if (e.demo) return "eml";
+  if (e.versand === "smtp") return "smtp";
+  return ziel === "eml" || ziel === "outlook" ? ziel : e.versand === "outlook" ? "outlook" : "eml";
+}
+
+/**
+ * Klassisches Outlook installiert? Nur das nimmt Entwürfe von anderen Programmen an (COM);
+ * das neue Outlook nicht. Rein lokal: Windows-Registrierung lesen, einmal je Start.
+ */
+let outlookDa = null;
+function outlookVorhanden() {
+  if (process.platform !== "win32") return Promise.resolve(false);
+  outlookDa ??= new Promise((ok) => {
+    const reg = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "reg.exe");
+    try { execFile(reg, ["query", "HKCR\\Outlook.Application\\CLSID", "/ve"], { timeout: 10000, windowsHide: true }, (f) => ok(!f)).on("error", () => ok(false)); }
+    catch { ok(false); }
+  });
+  return outlookDa;
+}
+
+module.exports = { baueEml, bereiteHtml, erstelleMails, smtpTest, smtpNachricht, waehleVersand, outlookVorhanden, MAX_ANHANG };

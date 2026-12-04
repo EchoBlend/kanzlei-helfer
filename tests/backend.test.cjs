@@ -73,7 +73,7 @@ test("Mehrere E-Mails mit Herkunft, Beziehungen, Gesellschafter-Mails", async ()
 
 test("Mail an mehrere Adressen", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kh-"));
-  assert.match(baueEml({ an: ["a@example.com", "b@example.com"], betreff: "x", text: "y" }), /\r\nBcc: a@example.com,\r\n b@example.com\r\n/);
+  assert.match(baueEml({ an: ["a@example.com", "b@example.com"], betreff: "x", text: "y" }), /\r\nTo: a@example.com,\r\n b@example.com\r\n/);
   const erg = await erstelleMails({ modus: "entwurf", mails: [
     { nummer: 1, name: "A", an: ["a@example.com", "b@example.com"], betreff: "B", text: "T", anhaenge: [] },
     { nummer: 2, name: "B", an: ["a@example.com", "kaputt"], betreff: "B", text: "T", anhaenge: [] },
@@ -119,7 +119,7 @@ test(".eml mit Anhängen und Umlauten", async () => {
   const a = path.join(dir, "Merkblatt Übersicht.pdf");
   fs.writeFileSync(a, "%PDF-1.4 Test");
   const eml = baueEml({ an: "x@example.com", betreff: "Prüfung", text: "Grüße\nZeile 2" }, [a]);
-  assert.match(eml, /^X-Unsent: 1\r\nBcc: x@example.com\r\n/);
+  assert.match(eml, /^X-Unsent: 1\r\nTo: x@example.com\r\n/);
   assert.match(eml, /multipart\/mixed/);
   assert.ok(eml.includes(Buffer.from("%PDF-1.4 Test").toString("base64")));
   assert.ok(eml.includes(Buffer.from("Merkblatt Übersicht.pdf").toString("base64")));
@@ -260,4 +260,92 @@ test("SMTP: ohne Einrichtung und im falschen Modus wird abgelehnt, ohne SMTP nie
   await assert.rejects(erstelleMails({ modus: "entwurf", mails: [] }, { versand: "smtp" }), /direkt/);
   await assert.rejects(erstelleMails({ modus: "senden", mails: [] }, { versand: "smtp", smtp: { host: "", absender: "" }, passwort: "" }), /nicht eingerichtet/);
   await assert.rejects(erstelleMails({ modus: "senden", mails: [] }, { versand: "eml" }), /Nur Entwürfe/);
+});
+
+test("Signaturen, Grundschrift und Hex-Farben in der Ablage", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kh-"));
+  const ab = oeffneAblage(dir);
+  assert.deepEqual(ab.signaturen(), []);
+  const s = ab.speichereSignaturen([
+    { id: "s1", name: "  Timo  ", html: '<p><span style="color: rgb(0, 112, 192)">Timo</span></p>' },
+    { id: "s2", name: "", html: "<p>x</p>", mitKanzlei: false }, "kaputt"]);
+  assert.deepEqual(s.map((x) => [x.name, x.mitKanzlei]), [["Timo", true], ["Signatur", false]]);
+  assert.equal(s[0].html, '<p><span style="color: #0070C0">Timo</span></p>');
+  assert.equal(ab.signaturen().length, 2);
+  assert.throws(() => ab.speichereSignaturen({}));
+  // Bisherige Text-Signatur bleibt gültig, neue formatierte wird mit Hex-Farben gespeichert
+  assert.equal(ab.einstellungen().signatur, "Ihr Team der Steuerkanzlei");
+  const e = ab.speichereEinstellungen({ schrift: 'Arial"; color:red</style>', groesse: "10,5", signaturStandard: "s1", signatur: '<p style="color: rgba(192, 0, 0, 1)">K</p>' });
+  assert.deepEqual([e.schrift, e.groesse, e.signaturStandard, e.signatur], ["Arial colorredstyle", "10.5", "s1", '<p style="color: #C00000">K</p>']);
+  assert.deepEqual([ab.speichereEinstellungen({ groesse: "200", schrift: "" }).groesse, ab.einstellungen().schrift], ["11", "Aptos"]);
+  const v = ab.speichereVorlagen([{ id: "v", name: "V", betreff: "B", text: "T", html: '<mark style="background-color: rgb(255, 255, 0)">T</mark>' }]);
+  assert.equal(v[0].html, '<mark style="background-color: #FFFF00">T</mark>');
+});
+
+test("Grundschrift der Mail aus den Einstellungen, nur als Name", async () => {
+  const { bereiteHtml } = require("../electron/versand.cjs");
+  assert.match(bereiteHtml("<p>x</p>", { schrift: "Segoe UI", groesse: "12" }).html, /<body style="font-family:'Segoe UI',Arial,sans-serif;font-size:12pt;/);
+  assert.match(bereiteHtml("<p>x</p>").html, /<body style="font-family:Aptos,Calibri,'Segoe UI',Arial,sans-serif;font-size:11pt;/);
+  // Unbekannte Schrift: Name plus Ersatz; nichts, was CSS/HTML aufbricht; nie eine Webfont-Adresse
+  const h = bereiteHtml("<p>x</p>", { schrift: "Foo\"><script>x</script>", groesse: "99" }).html;
+  assert.match(h, /<body style="font-family:'Fooscriptxscript',Arial,sans-serif;font-size:11pt;/);
+  assert.doesNotMatch(h, /@font-face|url\(|https?:/);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kh-"));
+  const erg = await erstelleMails({ modus: "entwurf", mails: [{ nummer: 1, name: "A", an: ["a@example.com"], betreff: "B", text: "T", html: "<p>T</p>", anhaenge: [] }] },
+    { versand: "eml", ausgang: dir, tmp: dir, grund: { schrift: "Georgia", groesse: "10.5" } });
+  assert.equal(erg[0].ok, true);
+  const eml = fs.readFileSync(path.join(dir, fs.readdirSync(dir).find((f) => f.endsWith(".eml"))), "utf8");
+  const teil = /Content-Type: text\/html; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n([A-Za-z0-9+/=\r\n]+?)\r\n--/.exec(eml)[1];
+  assert.match(Buffer.from(teil.replace(/\r\n/g, ""), "base64").toString("utf8"), /font-family:Georgia,'Times New Roman',serif;font-size:10.5pt/);
+});
+
+test("Schriftnamen direkt aus Schriftdateien (auch Sammlungen), kaputte Dateien ohne Absturz", async () => {
+  const { familienAusDatei, installierteSchriften } = require("../electron/schriften.cjs");
+  const ordner = path.join(__dirname, "schrift");
+  assert.deepEqual(familienAusDatei(path.join(ordner, "KH-Testschrift.ttf")), ["KH Testschrift"]);
+  assert.deepEqual(familienAusDatei(path.join(ordner, "KH-Testsammlung.ttc")), ["KH Testschrift", "KH Testschrift Zwei"]);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kh-"));
+  fs.writeFileSync(path.join(dir, "kaputt.ttf"), "keine Schrift");
+  fs.writeFileSync(path.join(dir, "kurz.otf"), Buffer.from([0, 1, 0, 0, 0, 9]));
+  assert.deepEqual(familienAusDatei(path.join(dir, "kaputt.ttf")), []);
+  assert.deepEqual(familienAusDatei(path.join(dir, "kurz.otf")), []);
+  assert.deepEqual(familienAusDatei(path.join(dir, "fehlt.ttf")), []);
+  const liste = await installierteSchriften();
+  assert.ok(Array.isArray(liste) && liste.every((n) => /^[\p{L}\p{N}][\p{L}\p{N} \-]*$/u.test(n)));
+});
+
+test("Installierte Schriften: nur sichere Namen, sortiert, ohne Doppelte", () => {
+  const { familienAus } = require("../electron/schriften.cjs");
+  const ps = "PS C:\\Users\\x> \r\nSegoe UI\r\nArial\r\n@MS Gothic\r\nCourier New\r\nArial\r\nBad\"Name\r\nFoo;color:red\r\nÄtna Sans\r\n\r\n";
+  assert.deepEqual(familienAus(ps), ["Arial", "Ätna Sans", "Courier New", "Segoe UI"]);
+  assert.deepEqual(familienAus("DejaVu Sans,DejaVu Sans Condensed\nLiberation\\-Mono\n"), ["DejaVu Sans", "Liberation-Mono"]);
+  assert.deepEqual(familienAus(""), []);
+});
+
+test("Versandweg je Serienmail: .eml oder Outlook-Entwürfe, Demodaten und SMTP fest", () => {
+  const { waehleVersand, outlookVorhanden } = require("../electron/versand.cjs");
+  assert.equal(waehleVersand({ versand: "eml" }, "outlook"), "outlook");
+  assert.equal(waehleVersand({ versand: "outlook" }, "eml"), "eml");
+  assert.equal(waehleVersand({ versand: "outlook" }), "outlook");
+  assert.equal(waehleVersand({ versand: "eml" }), "eml");
+  assert.equal(waehleVersand({ versand: "eml" }, "quatsch"), "eml");
+  assert.equal(waehleVersand({ versand: "outlook", demo: true }, "outlook"), "eml");
+  assert.equal(waehleVersand({ versand: "smtp" }, "outlook"), "smtp");
+  return outlookVorhanden().then((da) => assert.equal(typeof da, "boolean"));
+});
+
+test("Empfänger im Feld An statt BCC: .eml, Outlook-Auftrag und SMTP; eigene SMTP-Kopie bleibt BCC", async () => {
+  const { smtpNachricht } = require("../electron/versand.cjs");
+  const eml = baueEml({ an: ["a@example.com", "b@example.com"], betreff: "x", text: "y" });
+  assert.match(eml, /^X-Unsent: 1\r\nTo: a@example.com,\r\n b@example.com\r\nSubject:/);
+  assert.doesNotMatch(eml, /^Bcc:/m);
+  const m = { nummer: 1, an: ["a@example.com", "b@example.com"], betreff: "B", text: "T", anhaenge: [] };
+  const ohne = smtpNachricht(m, { absender: "kanzlei@example.com" });
+  assert.deepEqual([ohne.to, ohne.bcc], [["a@example.com", "b@example.com"], undefined]);
+  const mit = smtpNachricht(m, { absender: "kanzlei@example.com", name: "Kanzlei", bcc: "beleg@example.com" });
+  assert.deepEqual([mit.to, mit.bcc, mit.from], [["a@example.com", "b@example.com"], ["beleg@example.com"], { name: "Kanzlei", address: "kanzlei@example.com" }]);
+  // Outlook: Adressen in .To, nicht .BCC
+  const quelle = fs.readFileSync(path.join(__dirname, "..", "electron", "versand.cjs"), "utf8");
+  assert.match(quelle, /\$i\.To = \(@\(\$x\.an\) -join '; '\)/);
+  assert.doesNotMatch(quelle, /\$i\.BCC/);
 });

@@ -2,7 +2,7 @@
  * Alles, was der Kanzlei-Helfer auf die Platte schreibt, liegt in einem Ordner
  * (%APPDATA%\Kanzlei-Helfer): Einstellungen, Vorlagen, Gruppen (nur Mandantennummern), Ansicht,
  * Protokoll (Zeit, Mandantennr., Name, Empfänger, Betreff, Anhangnamen), festgelegte Standard-Adressen
- * (Mandantennr. → E-Mail-Adressen) und .eml-Ausgang.
+ * (Mandantennr. → E-Mail-Adressen), eigene Signaturen und .eml-Ausgang.
  * Die DATEV-Stammdaten selbst leben nur im Arbeitsspeicher. Deinstallieren löscht den Ordner.
  */
 const fs = require("node:fs");
@@ -20,7 +20,10 @@ const STANDARD = {
   smtpName: "",
   smtpBcc: "", // Kopie jeder Mail an die eigene Adresse (SMTP legt nichts in „Gesendet“ ab)
   emlOrdner: "", // Zielordner für .eml-Dateien; leer = Unterordner „ausgang“ im Datenordner
-  signatur: "Ihr Team der Steuerkanzlei",
+  signatur: "Ihr Team der Steuerkanzlei", // Kanzlei-Signatur: Text (bis 1.4) oder formatiert (HTML)
+  signaturStandard: "kanzlei", // "kanzlei" | "keine" | id einer eigenen Signatur (signaturen.json)
+  schrift: "Aptos", // Grundschrift der Mails – nur ein Name, die Schrift kommt vom PC (nichts wird geladen)
+  groesse: "11", // Grundgröße in pt
   nurAktive: true,
   demo: false,
   design: "system", // "system" | "hell" | "dunkel"
@@ -61,6 +64,12 @@ function csvLesen(text) {
 
 const istObjekt = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 const text = (x, max) => String(x ?? "").slice(0, max);
+/** Formatierter Text inkl. eingebetteter Bilder (data:) – großzügig, aber begrenzt. */
+const MAX_HTML = 20 * 1024 * 1024;
+/** Farben als #RRGGBB speichern: Chromium liefert rgb(…), Outlook versteht Hex am sichersten. */
+const hexFarben = (h) => String(h ?? "").replace(/rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*[\d.]+\s*)?\)/gi,
+  (_g, r, g, b) => "#" + [r, g, b].map((x) => Math.min(255, Number(x)).toString(16).padStart(2, "0")).join("").toUpperCase());
+const html = (x) => hexFarben(text(x, MAX_HTML));
 
 function saubereEinstellungen(roh) {
   const r = istObjekt(roh) ? roh : {};
@@ -68,8 +77,14 @@ function saubereEinstellungen(roh) {
   for (const k of Object.keys(STANDARD)) {
     if (!(k in r)) continue;
     if (k === "regeln") e.regeln = Object.fromEntries(Object.entries(istObjekt(r.regeln) ? r.regeln : {}).filter(([n, v]) => FELDER.includes(n) && typeof v === "boolean"));
+    else if (k === "signatur") e.signatur = html(r.signatur);
     else e[k] = typeof STANDARD[k] === "boolean" ? r[k] === true : text(r[k], 2000);
   }
+  // Schriftname landet im style-Attribut der Mail: keine Zeichen, die CSS oder HTML aufbrechen
+  e.schrift = e.schrift.replace(/[^\p{L}\p{N} \-]/gu, "").replace(/\s+/g, " ").trim().slice(0, 60) || STANDARD.schrift;
+  const pt = Number(String(e.groesse).replace(",", "."));
+  e.groesse = Number.isFinite(pt) && pt >= 6 && pt <= 72 ? String(Math.round(pt * 2) / 2) : STANDARD.groesse;
+  e.signaturStandard = e.signaturStandard.slice(0, 100) || STANDARD.signaturStandard;
   e.emlOrdner = e.emlOrdner.trim();
   if (e.emlOrdner && !path.isAbsolute(e.emlOrdner)) e.emlOrdner = "";
   if (!["outlook", "eml", "smtp"].includes(e.versand)) e.versand = STANDARD.versand;
@@ -79,7 +94,11 @@ function saubereEinstellungen(roh) {
 const saubereVorlagen = (liste) => liste.filter(istObjekt).slice(0, 500)
   .map((v) => ({ id: text(v.id, 100), name: text(v.name, 200), betreff: text(v.betreff, 1000), text: text(v.text, 100000),
     // formatierte Fassung (Farben, eingebettete Bilder als data:) – nur wenn vorhanden
-    ...(typeof v.html === "string" && v.html ? { html: v.html.slice(0, 20 * 1024 * 1024) } : {}) }));
+    ...(typeof v.html === "string" && v.html ? { html: html(v.html) } : {}) }));
+/** Eigene Signaturen; mitKanzlei: die Kanzlei-Signatur steht darunter. */
+const saubereSignaturen = (liste) => liste.filter(istObjekt).slice(0, 200).map((s) => ({
+  id: text(s.id, 100), name: text(s.name, 80).trim() || "Signatur", html: html(s.html), mitKanzlei: s.mitKanzlei !== false,
+}));
 const saubereGruppen = (liste) => liste.filter(istObjekt).slice(0, 500).map((g) => ({
   id: text(g.id, 100), name: text(g.name, 80).trim() || "Gruppe",
   mitglieder: [...new Set((Array.isArray(g.mitglieder) ? g.mitglieder : []).map(Number).filter(Number.isInteger))],
@@ -161,6 +180,18 @@ function oeffneAblage(ordner) {
       return sauber;
     },
 
+    /** Eigene Signaturen (die allgemeine der Kanzlei steht in den Einstellungen). */
+    signaturen() {
+      const s = liesJson("signaturen.json", []);
+      return Array.isArray(s) ? saubereSignaturen(s) : [];
+    },
+    speichereSignaturen(liste) {
+      if (!Array.isArray(liste)) throw new Error("Signaturen: Liste erwartet");
+      const sauber = saubereSignaturen(liste);
+      schreibJson("signaturen.json", sauber);
+      return sauber;
+    },
+
     /** Eigene Mandantengruppen, nur in der App (DATEV bleibt unverändert). */
     gruppen() {
       const g = liesJson("gruppen.json", []);
@@ -214,4 +245,4 @@ function oeffneAblage(ordner) {
   };
 }
 
-module.exports = { oeffneAblage, csvZeile, csvLesen, STANDARD };
+module.exports = { oeffneAblage, csvZeile, csvLesen, hexFarben, STANDARD };

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, FileIcon, FolderIcon, PaperclipIcon, PencilIcon, RotateCcwIcon, SendIcon, UploadIcon, UserPlusIcon, UsersIcon, XIcon } from "lucide-react";
+import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, FileDownIcon, FileIcon, FolderIcon, MailPlusIcon, PaperclipIcon, PencilIcon, RotateCcwIcon, SendIcon, UploadIcon, UserPlusIcon, UsersIcon, XIcon } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -14,20 +14,20 @@ import { Teiler, useGroesse } from "@/components/Teiler";
 import { Kopf, type Entwurf, type Weiterer } from "@/App";
 import { MailAdressWahl, type SetzeStandard } from "@/ansichten/AdressWahl";
 import {
-  adressenFuer, braucheLuecken, fehlertext, fuellen, fuellenHtml, groesse, gueltigeMails, hatMailLuecken, htmlVon, istMail, KEINE_ANPASSUNG, htmlZuText, kannMail, kh, nrAusName, offenePlatzhalter,
-  PLATZHALTER, platzhalterWerte, ZIEL_TEXT, type Anpassung, type Datei, type Fassung, type Gruppe, type Mandant, type MailErgebnis, type Status, type Vorlage, type Ziel,
+  adressenFuer, braucheLuecken, fehlertext, fuellen, fuellenHtml, groesse, gueltigeMails, hatMailLuecken, htmlVon, istMail, KANZLEI, kanzleiHtml, KEINE, KEINE_ANPASSUNG, htmlZuText, kannMail, kh, nrAusName, offenePlatzhalter,
+  PLATZHALTER, platzhalterWerte, signaturHtml, ZIEL_TEXT, type Anpassung, type Datei, type Fassung, type Gruppe, type Mandant, type MailErgebnis, type Signatur, type Status, type Vorlage, type Ziel,
 } from "@/lib/kh";
 import { cn } from "@/lib/utils";
 
 const PAECKCHEN = 5;
 
 interface Props {
-  mandanten: Mandant[]; auswahl: Set<number>; setAuswahl: (s: Set<number>) => void; vorlagen: Vorlage[]; status: Status | null; gruppen: Gruppe[];
+  mandanten: Mandant[]; auswahl: Set<number>; setAuswahl: (s: Set<number>) => void; vorlagen: Vorlage[]; signaturen: Signatur[]; status: Status | null; gruppen: Gruppe[];
   setzeStandard: SetzeStandard;
   entwurf: Entwurf; setEntwurf: (f: (e: Entwurf) => Entwurf) => void; zuMandanten: () => void; nachVersand: () => Promise<void>;
 }
 
-export function Serienmail({ mandanten, auswahl, setAuswahl, vorlagen, status, gruppen, setzeStandard, entwurf, setEntwurf, zuMandanten, nachVersand }: Props) {
+export function Serienmail({ mandanten, auswahl, setAuswahl, vorlagen, signaturen, status, gruppen, setzeStandard, entwurf, setEntwurf, zuMandanten, nachVersand }: Props) {
   const [blick, setBlick] = useState(0);
   const [laeuft, setLaeuft] = useState(false);
   const [bestaetigen, setBestaetigen] = useState(false);
@@ -47,9 +47,19 @@ export function Serienmail({ mandanten, auswahl, setAuswahl, vorlagen, status, g
 
   const rechts = useGroesse("serienmail.rechts", 440, 340, () => Math.max(340, window.innerWidth - 640));
   const listeHoehe = useGroesse("serienmail.empfaenger", 288, 96, () => Math.max(96, window.innerHeight - 220));
-  const signatur = status?.einstellungen.signatur ?? "";
+  // Signatur: für diesen Versand gewählt, sonst Standard (Einstellungen); eine gelöschte fällt auf die Kanzlei zurück
+  const sigGewaehlt = entwurf.signaturId ?? status?.einstellungen.signaturStandard ?? KANZLEI;
+  const sigId = sigGewaehlt === KEINE || signaturen.some((x) => x.id === sigGewaehlt) ? sigGewaehlt : KANZLEI;
+  const sigHtml = useMemo(() => signaturHtml(sigId, signaturen, kanzleiHtml(status?.einstellungen.signatur)), [sigId, signaturen, status?.einstellungen.signatur]);
+  const signatur = useMemo(() => htmlZuText(sigHtml), [sigHtml]);
+  const ohneSignaturPlatz = sigId !== KEINE && !/\{\{Signatur\}\}/.test(entwurf.html);
   const smtp = !!status && status.einstellungen.versand === "smtp" && !status.einstellungen.demo;
   const alsEml = !status || (!smtp && (status.einstellungen.versand === "eml" || status.einstellungen.demo));
+  // Je Versand: .eml-Dateien oder gleich Entwürfe in Outlook; vorne steht, was in den Einstellungen gewählt ist
+  const standardZiel: "eml" | "outlook" = alsEml ? "eml" : "outlook";
+  const [ziel, setZiel] = useState<"eml" | "outlook">(standardZiel);
+  const outlookGrund = !status ? "" : status.einstellungen.demo ? "Mit Demodaten entstehen nur .eml-Dateien."
+    : !status.outlook ? "Klassisches Outlook nicht gefunden – das neue Outlook nimmt keine Entwürfe von anderen Programmen an." : "";
   const setze = (teil: Partial<Entwurf>) => setEntwurf((e) => ({ ...e, ...teil }));
 
   const empfaenger = useMemo(() => {
@@ -74,7 +84,7 @@ export function Serienmail({ mandanten, auswahl, setAuswahl, vorlagen, status, g
   const fassung = (m: Mandant): Fassung => {
     const eigen = entwurf.anpassung[m.nummer];
     if (eigen) return eigen;
-    const html = fuellenHtml(entwurf.html, m, signatur);
+    const html = fuellenHtml(entwurf.html, m, sigHtml);
     return { betreff: fuellen(entwurf.betreff, m, signatur), html, text: htmlZuText(html) };
   };
   const setzeAnpassung = (nr: number, f: Fassung | null) => setEntwurf((e) => {
@@ -144,8 +154,9 @@ export function Serienmail({ mandanten, auswahl, setAuswahl, vorlagen, status, g
   /** Adressen, die nicht aus DATEV stammen (bearbeitet, ergänzt, weitere Empfänger): getrennt gemeldet, der Hauptprozess prüft sie nur auf Form. */
   const vonHand = (m: Mandant, an: string[]) => (m.nummer < 0 ? an : an.filter((a) => !gueltigeMails(m).some((e) => e.adresse === a)));
 
-  async function erstellen() {
+  async function erstellen(wohin: "eml" | "outlook" = standardZiel) {
     const modus = smtp ? "senden" : "entwurf";
+    setZiel(wohin);
     setBestaetigen(false);
     setLaeuft(true);
     setStoppt(false);
@@ -160,7 +171,7 @@ export function Serienmail({ mandanten, auswahl, setAuswahl, vorlagen, status, g
       let versand = "";
       const ergebnisse: MailErgebnis[] = [];
       for (let k = 0; k < liste.length && !abbruch.current; k += PAECKCHEN) {
-        const r = await kh().mails({ modus, vorlage: vorlage?.name ?? "(frei)", mails: liste.slice(k, k + PAECKCHEN) });
+        const r = await kh().mails({ modus, vorlage: vorlage?.name ?? "(frei)", ...(smtp ? {} : { ziel: wohin }), mails: liste.slice(k, k + PAECKCHEN) });
         versand = r.versand;
         ergebnisse.push(...r.ergebnisse);
         setFortschritt(ergebnisse.length);
@@ -213,12 +224,25 @@ export function Serienmail({ mandanten, auswahl, setAuswahl, vorlagen, status, g
         {/* Links: Nachricht und Anhänge */}
         <section className="min-h-0 overflow-auto px-8 py-6">
           <div className="grid max-w-4xl gap-5">
-            <div className="grid gap-1.5">
-              <Label htmlFor="vorlage">Vorlage</Label>
-              <Select value={entwurf.vorlageId ?? undefined} onValueChange={waehleVorlage}>
-                <SelectTrigger id="vorlage" className="w-full max-w-md"><SelectValue placeholder="Vorlage wählen" /></SelectTrigger>
-                <SelectContent>{vorlagen.map((t) => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}</SelectContent>
-              </Select>
+            <div className="grid grid-cols-2 gap-4">
+              <div className="grid gap-1.5">
+                <Label htmlFor="vorlage">Vorlage</Label>
+                <Select value={entwurf.vorlageId ?? undefined} onValueChange={waehleVorlage}>
+                  <SelectTrigger id="vorlage" className="w-full"><SelectValue placeholder="Vorlage wählen" /></SelectTrigger>
+                  <SelectContent>{vorlagen.map((t) => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+              <div className="grid gap-1.5">
+                <Label htmlFor="signatur">Signatur</Label>
+                <Select value={sigId} onValueChange={(id) => setze({ signaturId: id })}>
+                  <SelectTrigger id="signatur" className="w-full" data-feld="signatur"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={KANZLEI} data-signatur="kanzlei">Kanzlei (allgemein)</SelectItem>
+                    {signaturen.map((x) => <SelectItem key={x.id} value={x.id} data-signatur={x.name}>{x.name}{x.mitKanzlei ? " + Kanzlei" : ""}</SelectItem>)}
+                    <SelectItem value={KEINE} data-signatur="keine">Keine Signatur</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
             <div className="grid gap-1.5">
               <Label htmlFor="betreff">Betreff</Label>
@@ -232,6 +256,7 @@ export function Serienmail({ mandanten, auswahl, setAuswahl, vorlagen, status, g
               <RichText id="text" label="Text der Mail" ref={textRef} html={entwurf.html} hoehe="22rem" onFokus={() => (zuletzt.current = "text")}
                 aendern={(html, text) => setze({ html, text })} />
               <Platzhalter einfuegen={einfuegen} beispiel={v ? (p) => platzhalterWerte(v, signatur)[p] : undefined} />
+              {ohneSignaturPlatz && <p className="text-xs text-muted-foreground" data-hinweis="ohne-signatur">Im Text steht kein {"{{Signatur}}"} – die Signatur erscheint dann nicht.</p>}
               {angepasst > 0 && <p className="text-xs text-warn">{angepasst} {angepasst === 1 ? "Mandant hat" : "Mandanten haben"} eine eigene Fassung – Änderungen hier gelten für {angepasst === 1 ? "ihn" : "sie"} nicht mehr.</p>}
             </div>
 
@@ -310,8 +335,8 @@ export function Serienmail({ mandanten, auswahl, setAuswahl, vorlagen, status, g
               return (
                 <>
                   <dl className="grid grid-cols-[4.5rem_1fr] gap-x-3 gap-y-1 border-b px-4 py-3 text-sm">
-                    <dt className="text-muted-foreground">An</dt><dd className="font-medium">{v.name} <span className="kennung text-xs text-muted-foreground">{v.nummer > 0 ? v.nummer : "manuell"}</span></dd>
-                    <dt className="text-muted-foreground">BCC</dt><dd className="break-all">{vAn.join(", ")}</dd>
+                    <dt className="text-muted-foreground">Mandant</dt><dd className="font-medium">{v.name} <span className="kennung text-xs text-muted-foreground">{v.nummer > 0 ? v.nummer : "manuell"}</span></dd>
+                    <dt className="text-muted-foreground">An</dt><dd className="break-all" data-vorschau-an>{vAn.join(", ")}</dd>
                     {!bearbeiten && <><dt className="text-muted-foreground">Betreff</dt><dd className="font-medium">{betreff}</dd></>}
                     {anh.length > 0 && <><dt className="text-muted-foreground">Anhänge</dt><dd className="text-xs">{anh.map((d) => d.name).join(", ")}</dd></>}
                   </dl>
@@ -357,16 +382,26 @@ export function Serienmail({ mandanten, auswahl, setAuswahl, vorlagen, status, g
         {laeuft && gehen.length > PAECKCHEN && <Button variant="outline" disabled={stoppt} onClick={() => { abbruch.current = true; setStoppt(true); }} data-knopf="abbrechen">{stoppt ? "Wird abgebrochen …" : "Abbrechen"}</Button>}
         {smtp
           ? <Button disabled={!gehen.length || laeuft} onClick={() => setBestaetigen(true)} data-knopf="senden"><SendIcon />{laeuft ? `Sendet … ${fortschritt} von ${gehen.length}` : `Alle ${gehen.length} senden`}</Button>
-          : <Button disabled={!gehen.length || laeuft} onClick={() => erstellen()} data-knopf="erstellen">
-            {laeuft ? `${fortschritt} von ${gehen.length} …` : alsEml ? "Als .eml-Dateien speichern" : "Als Entwürfe in Outlook anlegen"}
-          </Button>}
+          : outlookGrund && <span className="max-w-96 text-right text-xs text-muted-foreground" data-hinweis="outlook">{outlookGrund}</span>}
+        {!smtp && (standardZiel === "eml" ? (["outlook", "eml"] as const) : (["eml", "outlook"] as const)).map((z) => {
+            const vorne = z === standardZiel, gesperrt = z === "outlook" && !!outlookGrund;
+            return (
+              <span key={z} title={gesperrt ? outlookGrund : undefined} className="inline-flex">
+                <Button variant={vorne ? "default" : "outline"} disabled={!gehen.length || laeuft || gesperrt} onClick={() => erstellen(z)}
+                  data-knopf={vorne ? "erstellen" : `erstellen-${z}`} data-ziel={z} aria-description={gesperrt ? outlookGrund : undefined}>
+                  {z === "outlook" ? <MailPlusIcon /> : <FileDownIcon />}
+                  {laeuft && ziel === z ? `${fortschritt} von ${gehen.length} …` : z === "eml" ? "Als .eml-Dateien speichern" : "Als Entwürfe in Outlook anlegen"}
+                </Button>
+              </span>
+            );
+          })}
       </footer>
 
       <AlertDialog open={bestaetigen} onOpenChange={setBestaetigen}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{gehen.length} {gehen.length === 1 ? "Mail" : "Mails"} jetzt senden?</AlertDialogTitle>
-            <AlertDialogDescription>Alle Mails gehen sofort über den SMTP-Server hinaus. Das lässt sich nicht zurückholen. Empfänger stehen in BCC. Prüfen Sie vorher die Vorschau.</AlertDialogDescription>
+            <AlertDialogDescription>Alle Mails gehen sofort über den SMTP-Server hinaus. Das lässt sich nicht zurückholen. Jeder Mandant bekommt eine eigene Mail, seine Adressen stehen im Feld An. Prüfen Sie vorher die Vorschau.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Abbrechen</AlertDialogCancel>

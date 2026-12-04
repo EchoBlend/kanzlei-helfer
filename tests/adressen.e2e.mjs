@@ -54,14 +54,14 @@ try {
   pruefe([...(gespeichert()[NR] ?? [])].sort().join(";") === [DATEV_STD, PRIVAT].sort().join(";"), `„Als Standard merken“ speichert beide (${JSON.stringify(gespeichert()[NR])})`);
   await seite.keyboard.press("Escape");
 
-  // 4. Entwurf anlegen: .eml geht an beide (BCC)
+  // 4. Entwurf anlegen: .eml geht an beide (Feld An)
   await seite.click("#vorlage");
   await seite.click("[role=option]:has-text('Unterlagen Einkommensteuer')");
   await seite.click("[data-knopf=erstellen]");
   await seite.waitForSelector("text=als .eml-Datei gespeichert", { timeout: 15000 });
   const eml = fs.readdirSync(path.join(daten, "ausgang")).map((f) => fs.readFileSync(path.join(daten, "ausgang", f), "utf8")).join("\n");
-  const bcc = /^Bcc: ([\s\S]*?)\r\nSubject:/m.exec(eml)?.[1] ?? "";
-  pruefe(bcc.includes(DATEV_STD) && bcc.includes(PRIVAT), `Entwurf an beide Standard-Adressen (Bcc: ${bcc.replace(/\s+/g, " ")})`);
+  const anFeld = /^To: ([\s\S]*?)\r\nSubject:/m.exec(eml)?.[1] ?? "";
+  pruefe(anFeld.includes(DATEV_STD) && anFeld.includes(PRIVAT) && !/^Bcc:/m.test(eml), `Entwurf an beide Standard-Adressen im Feld An (To: ${anFeld.replace(/\s+/g, " ")})`);
   await app.close();
 
   // 5. Neustart: Festlegung bleibt; dann zurück auf DATEV-Standard

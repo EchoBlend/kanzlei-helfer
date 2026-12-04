@@ -1,16 +1,16 @@
 import { useEffect, useState } from "react";
-import { CircleCheckIcon, FolderOpenIcon, OctagonXIcon } from "lucide-react";
+import { CircleCheckIcon, FolderOpenIcon, OctagonXIcon, SignatureIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
 import { Kopf } from "@/App";
 import { FELD, FELD_ERKLAERUNG, FELDER, fehlertext, kh, type Einstellungen as E, type Status } from "@/lib/kh";
+import { GROESSEN, groesseText, lokaleSchriften, probeStil, stapel } from "@/lib/schrift";
 
-export function Einstellungen({ status, gespeichert, pruefen }: { status: Status | null; gespeichert: () => Promise<void>; pruefen: () => Promise<void> }) {
+export function Einstellungen({ status, gespeichert, pruefen, zuSignaturen }: { status: Status | null; gespeichert: () => Promise<void>; pruefen: () => Promise<void>; zuSignaturen: () => void }) {
   const [e, setE] = useState<E | null>(status?.einstellungen ?? null);
   const [laeuft, setLaeuft] = useState(false);
   const [pw, setPw] = useState("");
@@ -111,7 +111,7 @@ export function Einstellungen({ status, gespeichert, pruefen }: { status: Status
                 <div className="grid gap-1.5"><Label htmlFor="e-sc">Kopie an (Blindkopie, optional)</Label><Input id="e-sc" type="email" placeholder="z. B. die eigene Adresse, als Beleg im Postfach" value={e.smtpBcc} onChange={(x) => setE({ ...e, smtpBcc: x.target.value })} /></div>
                 <div className="flex items-center gap-3">
                   <Button variant="outline" size="sm" disabled={geaendert || laeuft} onClick={testen} data-knopf="smtp-test">Testmail an Absender</Button>
-                  <p className="text-xs text-muted-foreground">Erst speichern, dann testen. Das Passwort wird verschlüsselt im Windows-Konto abgelegt. Empfänger stehen immer in BCC.</p>
+                  <p className="text-xs text-muted-foreground">Erst speichern, dann testen. Das Passwort wird verschlüsselt im Windows-Konto abgelegt. Jeder Mandant bekommt eine eigene Mail (Adressen im Feld An).</p>
                 </div>
               </div>
             )}
@@ -125,8 +125,28 @@ export function Einstellungen({ status, gespeichert, pruefen }: { status: Status
               <p className="text-xs text-muted-foreground">Gilt für die Ausgabe als .eml-Datei und für die Demodaten. Ohne Auswahl: Unterordner „ausgang“ im Datenordner.</p>
             </div>
             <div className="grid gap-1.5">
-              <Label htmlFor="e-sig">Signatur für <span className="kennung">{"{{Signatur}}"}</span></Label>
-              <Textarea id="e-sig" rows={4} value={e.signatur} onChange={(x) => setE({ ...e, signatur: x.target.value })} />
+              <Label htmlFor="e-schrift">Schrift der Mails</Label>
+              <div className="flex items-center gap-2">
+                <Select value={e.schrift} onValueChange={(v) => setE({ ...e, schrift: v })}>
+                  <SelectTrigger id="e-schrift" className="w-56" data-feld="schrift"><SelectValue /></SelectTrigger>
+                  <SelectContent className="max-h-96">{lokaleSchriften(e.schrift).map((n) => <SelectItem key={n} value={n} data-schrift={n} style={probeStil(n)}>{n}</SelectItem>)}</SelectContent>
+                </Select>
+                <Select value={e.groesse} onValueChange={(v) => setE({ ...e, groesse: v })}>
+                  <SelectTrigger className="w-24" aria-label="Schriftgröße der Mails" data-feld="groesse"><SelectValue /></SelectTrigger>
+                  <SelectContent>{[...new Set([...GROESSEN, e.groesse])].sort((a, b) => Number(a) - Number(b)).map((g) => <SelectItem key={g} value={g}>{groesseText(g)} pt</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+              <div className="mailpapier mailtext rounded-md border px-4 py-3" style={{ fontFamily: stapel(e.schrift), fontSize: `${e.groesse}pt` }} data-schriftprobe>
+                <p>Sehr geehrte Frau Muster,</p><p>anbei erhalten Sie die Unterlagen für 2026.</p>
+              </div>
+              <p className="text-xs text-muted-foreground">Grundschrift für Vorlagen, Serienmail und Signaturen. Zur Wahl stehen alle auf diesem PC installierten Schriften wie in Outlook; die Liste kommt von Windows selbst, es wird nichts geladen. Die Mail nennt nur den Namen – fehlt die Schrift beim Empfänger, nimmt sein Mailprogramm eine ähnliche.</p>
+            </div>
+            <div className="grid gap-1.5">
+              <Label>Signaturen</Label>
+              <div className="flex items-center gap-3">
+                <Button variant="outline" onClick={zuSignaturen} data-knopf="zu-signaturen"><SignatureIcon />Signaturen bearbeiten</Button>
+                <p className="text-xs text-muted-foreground">Allgemeine Kanzlei-Signatur und eigene, z. B. mit Name und Durchwahl – für <span className="kennung">{"{{Signatur}}"}</span>.</p>
+              </div>
             </div>
           </Abschnitt>
 

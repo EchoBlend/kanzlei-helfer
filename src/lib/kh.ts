@@ -30,17 +30,25 @@ export interface Mandant {
 }
 export interface Einstellungen {
   datevconnect: string; versand: "outlook" | "eml" | "smtp"; smtpHost: string; smtpPort: string; smtpBenutzer: string; smtpAbsender: string; smtpName: string; smtpBcc: string; emlOrdner: string; signatur: string; nurAktive: boolean; demo: boolean;
+  /** Standard-Signatur der Serienmail: "kanzlei", "keine" oder id einer eigenen. */
+  signaturStandard: string;
+  /** Grundschrift der Mails (Name einer installierten Schrift) und Größe in pt. */
+  schrift: string; groesse: string;
   design: "system" | "hell" | "dunkel"; regeln: Partial<Record<Feld, boolean>>;
 }
 export interface Status {
   datev: boolean; meldung: string | null; smtpPasswort: boolean; einstellungen: Einstellungen; version: string; daten: string; ausgang: string;
   mica: boolean; auftragswesen: boolean | null; hinweise: string[];
+  /** Klassisches Outlook installiert (nur das nimmt Entwürfe von anderen Programmen an). */
+  outlook: boolean;
 }
 /** `text` = reiner Text (für Prüfungen und als Klartext-Teil der Mail); `html` = formatierte Fassung mit Farben und Bildern. */
 export interface Vorlage { id: string; name: string; betreff: string; text: string; html?: string }
 /** Fertige Fassung für einen Mandanten (Platzhalter schon ersetzt). */
 export interface Fassung { betreff: string; text: string; html: string }
 export interface Gruppe { id: string; name: string; mitglieder: number[] }
+/** Eigene Signatur; mitKanzlei: die allgemeine Kanzlei-Signatur steht darunter. */
+export interface Signatur { id: string; name: string; html: string; mitKanzlei: boolean }
 export interface Ansicht { spalten?: string[]; gruppe?: string | null; filterzeile?: boolean; sort?: { id: string; ab: boolean }; breiten?: Record<string, number> }
 export interface Protokollzeile { Zeit: string; Modus: string; Vorlage: string; Mandantennr: string; Mandant: string; An: string; Betreff: string; Ergebnis: string; Anhaenge: string }
 export interface Datei { pfad: string; name: string; groesse: number }
@@ -56,6 +64,10 @@ interface Kh {
   speichereEinstellungen(e: Partial<Einstellungen>): Promise<Einstellungen>;
   vorlagen(): Promise<Vorlage[]>;
   speichereVorlagen(v: Vorlage[]): Promise<Vorlage[]>;
+  signaturen(): Promise<Signatur[]>;
+  speichereSignaturen(s: Signatur[]): Promise<Signatur[]>;
+  /** Installierte Schriften des PCs (wie in Outlook), lokal ermittelt. */
+  schriften(): Promise<string[]>;
   gruppen(): Promise<Gruppe[]>;
   speichereGruppen(g: Gruppe[]): Promise<Gruppe[]>;
   ansicht(): Promise<Ansicht>;
@@ -68,7 +80,8 @@ interface Kh {
   waehleBild(): Promise<string | null>;
   /** Echte, ins Fenster gezogene Dateien; den Pfad bestimmt vorlade.cjs selbst. */
   dateiInfoVon(dateien: File[]): Promise<Datei[]>;
-  mails(a: { modus: "entwurf" | "senden"; vorlage: string; mails: { nummer: number; name: string; an: string[]; betreff: string; text: string; html: string; anhaenge: string[]; von_hand?: string[] }[] }): Promise<{ versand: string; ergebnisse: MailErgebnis[] }>;
+  /** ziel: je Versand .eml oder Outlook-Entwürfe; ohne Angabe gilt die Einstellung. */
+  mails(a: { modus: "entwurf" | "senden"; vorlage: string; ziel?: "eml" | "outlook"; mails: { nummer: number; name: string; an: string[]; betreff: string; text: string; html: string; anhaenge: string[]; von_hand?: string[] }[] }): Promise<{ versand: string; ergebnisse: MailErgebnis[] }>;
   speichereSmtpPasswort(pw: string): Promise<boolean>;
   smtpTest(): Promise<MailErgebnis>;
   exportiere(a: { name: string; inhalt: string }): Promise<string | null>;
@@ -186,10 +199,36 @@ export const htmlSicher = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, 
 /** Alter Klartext (Vorlagen bis 1.3.5) → Absätze wie im Editor. */
 export const textZuHtml = (text: string) => String(text ?? "").split(/\r?\n/).map((z) => `<p>${htmlSicher(z)}</p>`).join("");
 export const htmlVon = (v: { text: string; html?: string }) => (v.html ? v.html : textZuHtml(v.text));
-/** Platzhalter im HTML ersetzen; Werte aus DATEV werden maskiert, Zeilenumbrüche zu <br>. */
+export const istHtml = (s: string) => /^\s*<(p|div|ul|ol|span|b|strong|i|em|u|s|br|img|a|mark)\b/i.test(s ?? "");
+/** Farben als #RRGGBB: Chromium schreibt rgb(…) – gespeichert und versendet wird Hex (Outlook versteht es sicher). */
+export const hexFarben = (h: string) => String(h ?? "").replace(/rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*[\d.]+\s*)?\)/gi,
+  (_g, r, g, b) => "#" + [r, g, b].map((x) => Math.min(255, Number(x)).toString(16).padStart(2, "0")).join("").toUpperCase());
+
+// ---------- Signaturen ----------
+export const KANZLEI = "kanzlei", KEINE = "keine";
+/** Allgemeine Kanzlei-Signatur aus den Einstellungen: bis 1.4 Text, seitdem formatiert. */
+export const kanzleiHtml = (signatur: string | undefined) => (istHtml(signatur ?? "") ? signatur! : textZuHtml(signatur ?? ""));
+/** Leerer Absatz zwischen eigener und Kanzlei-Signatur. */
+const ABSTAND = "<p></p>";
+/** HTML der gewählten Signatur: eigene (ggf. mit Kanzlei darunter), Kanzlei oder keine. */
+export function signaturHtml(id: string | null | undefined, eigene: Signatur[], kanzlei: string) {
+  if (id === KEINE) return "";
+  const s = eigene.find((x) => x.id === id);
+  if (!s) return kanzlei;
+  return s.mitKanzlei && htmlZuText(kanzlei).trim() ? s.html + ABSTAND + kanzlei : s.html;
+}
+/** Signatur mitten im Absatz: Absätze → Zeilenumbrüche, damit kein Absatz im Absatz entsteht. */
+const alsZeilen = (html: string) => html.replace(/<\/p>\s*<p\b[^>]*>/gi, "<br>").replace(/^\s*<p\b[^>]*>/i, "").replace(/<\/p>\s*$/i, "");
+
+/**
+ * Platzhalter im HTML ersetzen; Werte aus DATEV werden maskiert, Zeilenumbrüche zu <br>.
+ * {{Signatur}} kommt formatiert (HTML aus dem Editor): steht sie allein im Absatz, ersetzt sie ihn ganz.
+ */
 export function fuellenHtml(html: string, m: Mandant, signatur: string) {
-  const w = platzhalterWerte(m, signatur);
-  return html.replace(/\{\{(\w+)\}\}/g, (ganz, k) => (k in w ? htmlSicher(w[k]).replace(/\n/g, "<br>") : ganz));
+  const w = platzhalterWerte(m, htmlZuText(signatur));
+  return html
+    .replace(/<p\b[^>]*>\s*\{\{Signatur\}\}\s*<\/p>/g, () => signatur)
+    .replace(/\{\{(\w+)\}\}/g, (ganz, k) => (k === "Signatur" ? alsZeilen(signatur) : k in w ? htmlSicher(w[k]).replace(/\n/g, "<br>") : ganz));
 }
 /** Klartext aus dem HTML (Absätze und <br> → Zeilen), für den Klartext-Teil der Mail und die Prüfungen. */
 export function htmlZuText(html: string) {

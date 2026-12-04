@@ -13,7 +13,8 @@ const fs = require("node:fs");
 const { pathToFileURL } = require("node:url");
 const { oeffneAblage } = require("./ablage.cjs");
 const { demoQuelle, netzQuelle, ladeMandanten } = require("./datev.cjs");
-const { erstelleMails, smtpTest } = require("./versand.cjs");
+const { erstelleMails, smtpTest, waehleVersand, outlookVorhanden } = require("./versand.cjs");
+const { installierteSchriften } = require("./schriften.cjs");
 const { MAIL_RE } = require("./pruefung.cjs");
 const { datevAdresse, datevBasis, sichererAbruf } = require("./netz.cjs");
 
@@ -202,7 +203,8 @@ handle("status", async () => {
     // /version kennt nicht jede DATEVconnect-Fassung; dann reicht die Mandantenliste (nur Nummern) als Lebenszeichen.
     await quelle().stamm("/version").catch((f) => { if (f.status === 404) return quelle().stamm("/clients?select=number"); throw f; });
   } catch (f) { datev = false; meldung = fehlerText(f); }
-  return { datev, meldung, einstellungen, smtpPasswort: ablage.hatSmtpPasswort(), version: app.getVersion(), daten: ablage.ordner, ausgang: ablage.ausgang, mica: MICA, auftragswesen, hinweise };
+  return { datev, meldung, einstellungen, smtpPasswort: ablage.hatSmtpPasswort(), version: app.getVersion(), daten: ablage.ordner, ausgang: ablage.ausgang, mica: MICA, auftragswesen, hinweise,
+    outlook: await outlookVorhanden() };
 });
 
 // Scan: alle Mandanten neu aus DATEV lesen und prüfen; Fortschritt geht als Ereignis „scan“ ans Fenster.
@@ -249,6 +251,10 @@ handle("standardAdressen:setzen", (_e, nummer, liste) => {
 
 handle("vorlagen", () => ablage.vorlagen());
 handle("vorlagen:speichern", (_e, liste) => ablage.speichereVorlagen(liste));
+handle("signaturen", () => ablage.signaturen());
+// Installierte Schriften (lokal von Windows erfragt, nichts wird geladen)
+handle("schriften", () => installierteSchriften());
+handle("signaturen:speichern", (_e, liste) => ablage.speichereSignaturen(liste));
 handle("protokoll", () => ablage.protokoll());
 
 // Anhänge: nur Dateien, die der Benutzer in dieser Sitzung selbst gewählt oder ins Fenster gezogen hat.
@@ -282,6 +288,7 @@ function pruefeAuftrag(auftrag) {
   const text = (v, max) => typeof v === "string" && v.length <= max;
   const smtpAn = einstellungen.versand === "smtp" && !einstellungen.demo;
   if (!auftrag || auftrag.modus !== (smtpAn ? "senden" : "entwurf") || !text(auftrag.vorlage, 500) || !Array.isArray(auftrag.mails) || auftrag.mails.length > 5000) throw new Error("Ungültiger Auftrag");
+  if (auftrag.ziel !== undefined && auftrag.ziel !== "eml" && auftrag.ziel !== "outlook") throw new Error("Ungültiger Auftrag");
   const adressen = new Map((mandanten || []).map((m) => [m.nummer, new Set((m.emails || []).map((x) => x.adresse))]));
   const gut = [], schlecht = [];
   for (const m of auftrag.mails) {
@@ -311,9 +318,11 @@ handle("smtp:test", async () => {
 
 handle("mails", async (_e, auftrag) => {
   const { gut, schlecht } = pruefeAuftrag(auftrag);
-  const versand = einstellungen.demo && einstellungen.versand !== "eml" ? "eml" : einstellungen.versand;
+  // Je Versand gewählt (.eml oder Outlook-Entwürfe), sonst Einstellung; Demodaten immer .eml
+  const versand = waehleVersand(einstellungen, auftrag.ziel);
+  if (versand === "outlook" && !(await outlookVorhanden())) throw new Error("Klassisches Outlook nicht gefunden – das neue Outlook nimmt keine Entwürfe von anderen Programmen an. Bitte als .eml-Dateien speichern.");
   const erg = [...(gut.length ? await erstelleMails({ modus: auftrag.modus, mails: gut }, { versand, ausgang: ablage.ausgang, tmp: ablage.tmp,
-    smtp: smtpDaten(), passwort: versand === "smtp" ? ablage.smtpPasswort(safeStorage) : "" }) : []), ...schlecht];
+    smtp: smtpDaten(), passwort: versand === "smtp" ? ablage.smtpPasswort(safeStorage) : "", grund: { schrift: einstellungen.schrift, groesse: einstellungen.groesse } }) : []), ...schlecht];
   const zeit = new Date().toLocaleString("de-DE");
   const modus = versand === "eml" ? "eml" : versand === "smtp" ? "smtp" : "entwurf";
   ablage.protokolliere(erg.map((e) => {

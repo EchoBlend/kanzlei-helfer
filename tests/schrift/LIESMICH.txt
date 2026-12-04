@@ -1,0 +1,3 @@
+KH-Testschrift.ttf und KH-Testsammlung.ttc: selbst erzeugte Testschriften (breite Rechtecke statt Buchstaben),
+gemeinfrei (CC0). Nur für die Tests: Schriftnamen lesen (backend.test.cjs) und „nachträglich installierte
+Schrift erscheint in der Liste“ (editor.e2e.mjs installiert sie kurz pro Benutzer und entfernt sie wieder).

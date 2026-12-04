@@ -1,15 +1,16 @@
-// Formatierter Mailtext wie in Outlook: Farben, Markieren, Schriftgröße, Listen, Ausrichtung, Links, Bilder.
+// Formatierter Mailtext wie in Outlook: Schriftart, Schriftgröße, Farben, Markieren, Listen, Ausrichtung, Links, Bilder.
 // Alles läuft lokal (TipTap ist in die App gebündelt). Bilder werden als data:-URL eingebettet und beim
-// Erstellen der Mail zu eingebetteten Bildern (cid) – es wird nie etwas nachgeladen.
+// Erstellen der Mail zu eingebetteten Bildern (cid) – es wird nie etwas nachgeladen. Schriftarten: nur
+// installierte (lokal gemessen), die Mail nennt nur den Namen. Farben werden als #RRGGBB gespeichert.
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
-import { Color, FontSize, TextStyle } from "@tiptap/extension-text-style";
+import { Color, FontFamily, FontSize, TextStyle } from "@tiptap/extension-text-style";
 import Highlight from "@tiptap/extension-highlight";
 import Image from "@tiptap/extension-image";
 import TextAlign from "@tiptap/extension-text-align";
 import {
-  AlignCenterIcon, AlignLeftIcon, AlignRightIcon, BaselineIcon, BoldIcon, HighlighterIcon, ImagePlusIcon, ItalicIcon, LinkIcon,
+  AlignCenterIcon, AlignLeftIcon, AlignRightIcon, BaselineIcon, BoldIcon, ChevronDownIcon, HighlighterIcon, ImagePlusIcon, ItalicIcon, LinkIcon,
   ListIcon, ListOrderedIcon, Redo2Icon, RemoveFormattingIcon, StrikethroughIcon, UnderlineIcon, Undo2Icon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -18,7 +19,8 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { fehlertext, kh } from "@/lib/kh";
+import { fehlertext, hexFarben, kh } from "@/lib/kh";
+import { GROESSEN, grundschrift, groesseText, lokaleSchriften, probeStil, schriftName, stapel } from "@/lib/schrift";
 import { cn } from "@/lib/utils";
 
 const MAX_BILD = 5 * 1024 * 1024;
@@ -33,14 +35,13 @@ const MARKER = [
   ["Gelb", "#FFFF00"], ["Hellgrün", "#00FF00"], ["Türkis", "#00FFFF"], ["Rosa", "#FF00FF"],
   ["Hellblau", "#BDD7EE"], ["Orange", "#FFC000"], ["Hellgrau", "#D9D9D9"], ["Rot", "#FF7C80"],
 ] as const;
-const GROESSEN = ["8", "9", "10", "11", "12", "14", "16", "18", "20", "24", "28", "36"];
 
 export const erweiterungen = () => [
   StarterKit.configure({
     heading: false, code: false, codeBlock: false, blockquote: false, horizontalRule: false,
     link: { openOnClick: false, autolink: true, defaultProtocol: "https", HTMLAttributes: { rel: null, target: null } },
   }),
-  TextStyle, Color, FontSize, Highlight.configure({ multicolor: true }),
+  TextStyle, Color, FontFamily, FontSize, Highlight.configure({ multicolor: true }),
   TextAlign.configure({ types: ["paragraph"] }),
   Image.configure({ inline: true, allowBase64: true, resize: { enabled: true, directions: ["top-left", "top-right", "bottom-left", "bottom-right"], minWidth: 24, minHeight: 24, alwaysPreserveAspectRatio: true } }),
 ];
@@ -97,7 +98,7 @@ export const RichText = forwardRef<RichTextGriff, Props>(function RichText({ htm
       },
     },
     onUpdate: ({ editor: ed }) => {
-      const h = ed.getHTML();
+      const h = hexFarben(ed.getHTML());
       zuletzt.current = h;
       aendernRef.current(h, ed.getText({ blockSeparator: "\n" }));
     },
@@ -132,6 +133,13 @@ export function RichAnsicht({ html, className }: { html: string; className?: str
   return <div className={cn("mailpapier", className)} data-vorschau-text><EditorContent editor={editor} /></div>;
 }
 
+/** Zuletzt benutzte Farbe je Knopf – ein Klick auf den Knopf setzt sie wieder (wie in Outlook). */
+const ZULETZT = { farbe: "kh.farbe.zuletzt", marker: "kh.marker.zuletzt" } as const;
+const zuletztFarbe = (art: keyof typeof ZULETZT, sonst: string) => {
+  const c = localStorage.getItem(ZULETZT[art]) ?? "";
+  return /^#[0-9A-F]{6}$/i.test(c) ? c.toUpperCase() : sonst;
+};
+
 function Leiste({ editor }: { editor: Editor }) {
   const z = useEditorState({
     editor,
@@ -139,12 +147,31 @@ function Leiste({ editor }: { editor: Editor }) {
       fett: e.isActive("bold"), kursiv: e.isActive("italic"), unter: e.isActive("underline"), durch: e.isActive("strike"),
       liste: e.isActive("bulletList"), nummern: e.isActive("orderedList"), link: e.isActive("link"),
       links: e.isActive({ textAlign: "left" }), mitte: e.isActive({ textAlign: "center" }), rechts: e.isActive({ textAlign: "right" }),
-      farbe: (e.getAttributes("textStyle").color as string | undefined) ?? null,
+      farbe: hexOderNull(e.getAttributes("textStyle").color as string | undefined),
+      marker: e.isActive("highlight") ? hexOderNull(e.getAttributes("highlight").color as string | undefined) : null,
+      schrift: schriftName(e.getAttributes("textStyle").fontFamily as string | undefined),
       groesse: ((e.getAttributes("textStyle").fontSize as string | undefined) ?? "").replace(/pt$/, ""),
       zurueck: e.can().undo(), vor: e.can().redo(),
     }),
   });
+  const [farbe, setFarbe] = useState(() => zuletztFarbe("farbe", "#C00000"));
+  const [marker, setMarker] = useState(() => zuletztFarbe("marker", "#FFFF00"));
   const k = () => editor.chain().focus();
+  const grund = grundschrift();
+  const schriften = lokaleSchriften(grund.schrift, z.schrift);
+  const groessen = [...new Set([...GROESSEN, grund.groesse, ...(z.groesse ? [z.groesse] : [])])].sort((a, b) => Number(a) - Number(b));
+  const setzeFarbe = (c: string | null) => {
+    if (!c) { k().unsetColor().run(); return; }
+    const hex = c.toUpperCase();
+    setFarbe(hex); localStorage.setItem(ZULETZT.farbe, hex);
+    k().setColor(hex).run();
+  };
+  const setzeMarker = (c: string | null) => {
+    if (!c) { k().unsetHighlight().run(); return; }
+    const hex = c.toUpperCase();
+    setMarker(hex); localStorage.setItem(ZULETZT.marker, hex);
+    k().setHighlight({ color: hex }).run();
+  };
   const bild = async () => {
     try { const src = await kh().waehleBild(); if (src) k().setImage({ src }).run(); }
     catch (f) { toast.error("Bild nicht eingefügt", { description: fehlertext(f) }); }
@@ -154,18 +181,22 @@ function Leiste({ editor }: { editor: Editor }) {
       <Knopf titel="Rückgängig (Strg+Z)" an={false} aus={!z.zurueck} klick={() => k().undo().run()}><Undo2Icon /></Knopf>
       <Knopf titel="Wiederholen (Strg+Y)" an={false} aus={!z.vor} klick={() => k().redo().run()}><Redo2Icon /></Knopf>
       <Trenner />
-      <Select value={z.groesse || "11"} onValueChange={(g) => (g === "11" ? k().unsetFontSize().run() : k().setFontSize(`${g}pt`).run())}>
-        <SelectTrigger size="sm" className="h-7 w-[4.5rem] text-xs" aria-label="Schriftgröße" data-feld="schriftgroesse" onMouseDown={(e) => e.preventDefault()}><SelectValue /></SelectTrigger>
-        <SelectContent>{GROESSEN.map((g) => <SelectItem key={g} value={g}>{g}</SelectItem>)}</SelectContent>
+      <Select value={z.schrift || grund.schrift} onValueChange={(n) => (n === grund.schrift ? k().unsetFontFamily().run() : k().setFontFamily(stapel(n)).run())}>
+        <SelectTrigger size="sm" className="h-7 w-36 text-xs" aria-label="Schriftart" title="Schriftart (nur auf diesem PC installierte)" data-feld="schriftart" onMouseDown={(e) => e.preventDefault()}><SelectValue /></SelectTrigger>
+        <SelectContent className="max-h-96">{schriften.map((n) => <SelectItem key={n} value={n} data-schrift={n} style={probeStil(n)}>{n}</SelectItem>)}</SelectContent>
       </Select>
+      <Select value={z.groesse || grund.groesse} onValueChange={(g) => (g === grund.groesse ? k().unsetFontSize().run() : k().setFontSize(`${g}pt`).run())}>
+        <SelectTrigger size="sm" className="h-7 w-[4.5rem] text-xs" aria-label="Schriftgröße" data-feld="schriftgroesse" onMouseDown={(e) => e.preventDefault()}><SelectValue /></SelectTrigger>
+        <SelectContent>{groessen.map((g) => <SelectItem key={g} value={g} data-groesse={g}>{groesseText(g)}</SelectItem>)}</SelectContent>
+      </Select>
+      <Trenner />
       <Knopf titel="Fett (Strg+B)" an={z.fett} klick={() => k().toggleBold().run()}><BoldIcon /></Knopf>
       <Knopf titel="Kursiv (Strg+I)" an={z.kursiv} klick={() => k().toggleItalic().run()}><ItalicIcon /></Knopf>
       <Knopf titel="Unterstrichen (Strg+U)" an={z.unter} klick={() => k().toggleUnderline().run()}><UnderlineIcon /></Knopf>
       <Knopf titel="Durchgestrichen" an={z.durch} klick={() => k().toggleStrike().run()}><StrikethroughIcon /></Knopf>
-      <Palette titel="Schriftfarbe" knopf="schriftfarbe" farben={FARBEN} aktuell={z.farbe}
-        setzen={(c) => (c ? k().setColor(c).run() : k().unsetColor().run())} icon={<BaselineIcon />} strich={z.farbe ?? "#000000"} eigene />
-      <Palette titel="Markieren" knopf="markieren" farben={MARKER} aktuell={null}
-        setzen={(c) => (c ? k().setHighlight({ color: c }).run() : k().unsetHighlight().run())} icon={<HighlighterIcon />} strich="#FFFF00" />
+      <Trenner />
+      <Palette titel="Schriftfarbe" knopf="schriftfarbe" farben={FARBEN} aktuell={z.farbe} zuletzt={farbe} setzen={setzeFarbe} icon={<BaselineIcon />} eigene />
+      <Palette titel="Markieren" knopf="markieren" farben={MARKER} aktuell={z.marker} zuletzt={marker} setzen={setzeMarker} icon={<HighlighterIcon />} eigene />
       <Trenner />
       <Knopf titel="Aufzählung" an={z.liste} klick={() => k().toggleBulletList().run()}><ListIcon /></Knopf>
       <Knopf titel="Nummerierung" an={z.nummern} klick={() => k().toggleOrderedList().run()}><ListOrderedIcon /></Knopf>
@@ -178,6 +209,15 @@ function Leiste({ editor }: { editor: Editor }) {
       <Knopf titel="Formatierung entfernen" an={false} klick={() => k().unsetAllMarks().setTextAlign("left").run()}><RemoveFormattingIcon /></Knopf>
     </div>
   );
+}
+
+/** rgb(…) oder #abc → #RRGGBB; sonst null. */
+function hexOderNull(c: string | undefined) {
+  if (!c) return null;
+  const h = hexFarben(c).trim().toUpperCase();
+  if (/^#[0-9A-F]{6}$/.test(h)) return h;
+  const kurz = /^#([0-9A-F])([0-9A-F])([0-9A-F])$/.exec(h);
+  return kurz ? `#${kurz[1]}${kurz[1]}${kurz[2]}${kurz[2]}${kurz[3]}${kurz[3]}` : null;
 }
 
 const Trenner = () => <span className="mx-1 h-5 w-px bg-line" aria-hidden="true" />;
@@ -194,38 +234,61 @@ function Knopf({ titel, an, aus, klick, knopf, children }: { titel: string; an: 
   );
 }
 
-function Palette({ titel, knopf, farben, aktuell, setzen, icon, strich, eigene }: {
-  titel: string; knopf: string; farben: readonly (readonly [string, string])[]; aktuell: string | null; setzen: (c: string | null) => void;
-  icon: React.ReactNode; strich: string; eigene?: boolean;
+/**
+ * Geteilter Farbknopf wie in Outlook: links setzt die zuletzt gewählte Farbe mit einem Klick,
+ * der Pfeil öffnet die Palette (Standardfarben, „Automatisch“/„Keine Markierung“, „Weitere Farben“).
+ */
+function Palette({ titel, knopf, farben, aktuell, zuletzt, setzen, icon, eigene }: {
+  titel: string; knopf: string; farben: readonly (readonly [string, string])[]; aktuell: string | null; zuletzt: string;
+  setzen: (c: string | null) => void; icon: React.ReactNode; eigene?: boolean;
 }) {
   const [offen, setOffen] = useState(false);
+  const [mehr, setMehr] = useState(zuletzt);
   const waehle = (c: string | null) => { setzen(c); setOffen(false); };
+  const name = (c: string) => farben.find(([, w]) => w === c)?.[0] ?? c;
+  const markierung = knopf === "markieren";
   return (
-    <Popover open={offen} onOpenChange={setOffen}>
-      <PopoverTrigger asChild>
-        <Button type="button" variant="ghost" size="icon-sm" className="relative size-7" aria-label={titel} title={titel} data-knopf={knopf} onMouseDown={(e) => e.preventDefault()}>
-          {icon}<span className="absolute inset-x-1.5 bottom-1 h-[3px] rounded-full" style={{ background: strich }} />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="w-auto p-2" onOpenAutoFocus={(e) => e.preventDefault()}>
-        <div className="mb-1.5 text-xs font-semibold text-muted-foreground">{titel}</div>
-        <div className="grid grid-cols-8 gap-1">
-          {farben.map(([name, c]) => (
-            <button key={c} type="button" title={name} aria-label={name} data-farbe={c} onClick={() => waehle(c)}
-              className={cn("size-6 rounded-[4px] border border-line", aktuell?.toUpperCase() === c && "ring-2 ring-brand ring-offset-1")} style={{ background: c }} />
-          ))}
-        </div>
-        <div className="mt-2 flex items-center gap-2">
-          <Button type="button" variant="ghost" size="sm" className="h-7 text-xs" onClick={() => waehle(null)}>{eigene ? "Automatisch" : "Keine Markierung"}</Button>
+    <div className="flex items-center rounded-md hover:bg-surface-2">
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button type="button" variant="ghost" size="icon-sm" className="relative size-7 rounded-r-none" aria-label={`${titel}: ${name(zuletzt)}`}
+            data-knopf={`${knopf}-zuletzt`} data-farbe-zuletzt={zuletzt} onMouseDown={(e) => e.preventDefault()} onClick={() => setzen(zuletzt)}>
+            {icon}<span className="absolute inset-x-1.5 bottom-1 h-[3px] rounded-full ring-1 ring-black/10" style={{ background: zuletzt }} />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>{titel}: {name(zuletzt)}</TooltipContent>
+      </Tooltip>
+      <Popover open={offen} onOpenChange={(o) => { if (o) setMehr(aktuell ?? zuletzt); setOffen(o); }}>
+        <PopoverTrigger asChild>
+          <Button type="button" variant="ghost" size="icon-sm" className="h-7 w-4 rounded-l-none px-0 [&_svg]:size-3" aria-label={`${titel} wählen`} title={`${titel} wählen`}
+            data-knopf={knopf} onMouseDown={(e) => e.preventDefault()}><ChevronDownIcon /></Button>
+        </PopoverTrigger>
+        <PopoverContent align="start" className="w-auto p-2" onOpenAutoFocus={(e) => e.preventDefault()} onCloseAutoFocus={(e) => e.preventDefault()} data-palette={knopf}>
+          <div className="mb-1.5 text-xs font-semibold text-muted-foreground">{titel}</div>
+          <Button type="button" variant="ghost" size="sm" className={cn("mb-1.5 h-7 w-full justify-start gap-2 text-xs", !aktuell && "bg-surface-2")} onClick={() => waehle(null)} data-farbe="ohne">
+            <span className={cn("size-4 rounded-[3px] border border-line", markierung ? "bg-[linear-gradient(135deg,transparent_45%,#C00000_45%,#C00000_55%,transparent_55%)]" : "bg-black")} />
+            {markierung ? "Keine Markierung" : "Automatisch"}
+          </Button>
+          <div className={cn("grid gap-1", markierung ? "grid-cols-4" : "grid-cols-8")}>
+            {farben.map(([n, c]) => (
+              <button key={c} type="button" title={n} aria-label={n} data-farbe={c} onClick={() => waehle(c)}
+                className={cn("size-6 rounded-[4px] border border-line", aktuell === c && "ring-2 ring-brand ring-offset-1")} style={{ background: c }} />
+            ))}
+          </div>
           {eigene && (
-            <label className="ms-auto flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
-              Weitere Farben
-              <input type="color" className="size-6 cursor-pointer rounded border-0 bg-transparent p-0" defaultValue={aktuell ?? "#000000"} onChange={(e) => setzen(e.target.value)} />
-            </label>
+            <div className="mt-2 flex items-center gap-2 border-t pt-2">
+              <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+                <input type="color" className="size-6 cursor-pointer rounded border-0 bg-transparent p-0" value={mehr.toLowerCase()} data-feld={`${knopf}-mehr`}
+                  onChange={(e) => setMehr(e.target.value.toUpperCase())} />
+                Weitere Farben …
+              </label>
+              <span className="kennung text-xs text-muted-foreground">{mehr}</span>
+              <Button type="button" size="sm" className="ms-auto h-7 text-xs" onClick={() => waehle(mehr)} data-knopf={`${knopf}-uebernehmen`}>Übernehmen</Button>
+            </div>
           )}
-        </div>
-      </PopoverContent>
-    </Popover>
+        </PopoverContent>
+      </Popover>
+    </div>
   );
 }
 

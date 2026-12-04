@@ -44,13 +44,18 @@ try {
   await seite.click("[data-knopf=weiterer-dazu]");
   await seite.waitForSelector("[data-empfaenger] li[data-nummer^='-']");
 
+  // Je Versand wählbar: .eml (Standard) oder Entwürfe in Outlook – mit Demodaten bleibt es bei .eml
+  const ol = seite.locator("[data-knopf=erstellen-outlook]");
+  pruefe(await ol.count() === 1 && await ol.isDisabled() && /Demodaten/.test((await ol.getAttribute("aria-description")) ?? ""),
+    "Knopf „Als Entwürfe in Outlook“ neben .eml, mit Demodaten gesperrt");
+  pruefe((await seite.locator("[data-knopf=erstellen]").getAttribute("data-ziel")) === "eml", "Standard-Knopf speichert .eml");
   await seite.click("[data-knopf=erstellen]");
   await seite.waitForSelector("text=als .eml-Datei gespeichert", { timeout: 15000 });
   const emls = fs.readdirSync(path.join(daten, "ausgang")).map((f) => fs.readFileSync(path.join(daten, "ausgang", f), "utf8"));
-  const bcc = (e) => /^Bcc: ([\s\S]*?)\r\nSubject:/m.exec(e)?.[1].replace(/\s+/g, " ") ?? "";
+  const bcc = (e) => (/^Bcc:/m.test(e) ? "BCC!" : "") + (/^To: ([\s\S]*?)\r\nSubject:/m.exec(e)?.[1].replace(/\s+/g, " ") ?? "");
   pruefe(emls.length === 2, `zwei Mails angelegt (${emls.length})`);
-  pruefe(emls.some((e) => bcc(e).includes(BEARBEITET) && bcc(e).includes(ERGAENZT) && !bcc(e).includes(DATEV_STD)), "Mandant: bearbeitete und ergänzte Adresse in BCC, Original nicht");
-  pruefe(emls.some((e) => bcc(e) === WEITERER), `weiterer Empfänger in BCC (${emls.map(bcc).join(" | ")})`);
+  pruefe(emls.some((e) => bcc(e).includes(BEARBEITET) && bcc(e).includes(ERGAENZT) && !bcc(e).includes(DATEV_STD)), "Mandant: bearbeitete und ergänzte Adresse im Feld An, Original nicht");
+  pruefe(emls.some((e) => bcc(e) === WEITERER), `weiterer Empfänger im Feld An, eigene Mail (${emls.map(bcc).join(" | ")})`);
   const protokoll = fs.readFileSync(path.join(daten, "protokoll.csv"), "utf8");
   pruefe(protokoll.includes(WEITERER) && protokoll.includes("ok"), "Protokoll enthält den weiteren Empfänger");
 } finally {
